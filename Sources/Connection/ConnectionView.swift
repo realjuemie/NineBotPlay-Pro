@@ -62,7 +62,7 @@ struct ConnectionView: View {
             LabeledContent("画面来源", value: session.source.rawValue)
             if session.isRunning {
                 Button(role: .destructive) { session.stop() } label: {
-                    PrimaryActionLabel(title: "停止投屏", icon: "stop.fill")
+                    PrimaryActionLabel(title: "停止投屏并释放蓝牙", icon: "stop.fill")
                 }.buttonStyle(.borderedProminent).accessibilityIdentifier("stopProjection")
             } else {
                 Button {
@@ -96,6 +96,8 @@ struct ConnectionView: View {
                 }
             }
             Text(session.status).font(.footnote).foregroundStyle(.secondary)
+            Text("使用官方九号出行操作车辆前，可先停止投屏释放蓝牙。回到此页可一键用原配对恢复。")
+                .font(.footnote).foregroundStyle(.secondary)
             if session.isRunning {
                 DisclosureGroup("传输详情") {
                     LabeledContent("已发送帧", value: "\(session.frames)")

@@ -74,7 +74,7 @@ struct MusicDial: View {
         ZStack {
             if let cover = music.cover {
                 Image(uiImage: cover).resizable().scaledToFill()
-            } else {
+            } else if !music.suppressMissingContent {
                 Rectangle().fill(Color(white: 0.16))
                 Image(systemName: "music.note").font(.system(size: size * 0.46, weight: .bold)).foregroundStyle(accent)
             }
@@ -85,7 +85,7 @@ struct MusicDial: View {
 
     private func words(size: CGFloat, alignment: TextAlignment) -> some View {
         VStack(alignment: alignment == .center ? .center : .leading, spacing: 8) {
-            Text(music.current.isEmpty ? (music.next.isEmpty ? "暂无同步歌词" : "等待歌词") : music.current)
+            Text(music.current.isEmpty && !music.suppressMissingContent ? (music.next.isEmpty ? "暂无同步歌词" : "等待歌词") : music.current)
                 .font(.system(size: size, weight: .heavy))
                 .minimumScaleFactor(0.72)
                 .lineLimit(3)

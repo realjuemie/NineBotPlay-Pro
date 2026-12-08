@@ -14,12 +14,14 @@ final class CarPlayFrameStore: @unchecked Sendable {
 struct CarPlayPhonePreview: UIViewRepresentable {
     let frames: CarPlayFrameStore
     let reservedTop: Int
+    var caption: String?
     var onTouch: ((Double, Double, Bool) -> Void)?
 
     func makeUIView(context: Context) -> VideoView { VideoView() }
     func updateUIView(_ view: VideoView, context: Context) {
         view.frames = frames
         view.reservedTop = reservedTop
+        view.caption = caption
         view.setTouchHandler(onTouch)
         view.setNeedsLayout()
     }
@@ -27,8 +29,16 @@ struct CarPlayPhonePreview: UIViewRepresentable {
     final class VideoView: UIView, UIGestureRecognizerDelegate {
         var frames: CarPlayFrameStore?
         var reservedTop = SmallDisplay.defaultReservedTop
+        var caption: String? {
+            didSet {
+                guard caption != oldValue else { return }
+                captionLabel.text = caption
+                accessibilityValue = caption
+            }
+        }
         private var onTouch: ((Double, Double, Bool) -> Void)?
         private let content = CALayer()
+        private let captionLabel = UILabel()
         private var displayed: CGImage?
         private var link: CADisplayLink?
         private var contact: CGPoint?
@@ -41,6 +51,12 @@ struct CarPlayPhonePreview: UIViewRepresentable {
             content.contentsGravity = .resizeAspect
             content.magnificationFilter = .linear
             layer.addSublayer(content)
+            captionLabel.numberOfLines = 2
+            captionLabel.textAlignment = .center
+            captionLabel.textColor = .white
+            captionLabel.backgroundColor = .black.withAlphaComponent(0.82)
+            captionLabel.lineBreakMode = .byTruncatingTail
+            addSubview(captionLabel)
             pointer.minimumPressDuration = 0
             pointer.allowableMovement = .greatestFiniteMagnitude
             pointer.delegate = self
@@ -67,15 +83,24 @@ struct CarPlayPhonePreview: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             let top = bounds.height * CGFloat(reservedTop) / CGFloat(SmallDisplay.height)
+            let scale = bounds.height / CGFloat(SmallDisplay.height)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             content.frame = CGRect(x: 0, y: top, width: bounds.width, height: bounds.height - top)
+            captionLabel.isHidden = caption == nil || displayed == nil
+            if let displayed, caption != nil {
+                let picture = AVMakeRect(aspectRatio: CGSize(width: displayed.width, height: displayed.height), insideRect: content.frame)
+                let band = min(picture.height, SmallDisplay.captionHeight * scale)
+                captionLabel.frame = CGRect(x: picture.minX, y: picture.maxY - band, width: picture.width, height: band)
+                captionLabel.font = .systemFont(ofSize: max(1, SmallDisplay.captionFontSize * scale), weight: .semibold)
+            }
             CATransaction.commit()
         }
 
         @objc private func redraw() {
             let latest = frames?.latest()
             guard latest !== displayed else { return }
+            if latest?.width != displayed?.width || latest?.height != displayed?.height { setNeedsLayout() }
             displayed = latest
             CATransaction.begin()
             CATransaction.setDisableActions(true)

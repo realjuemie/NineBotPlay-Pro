@@ -47,7 +47,7 @@ struct HomeView: View {
             session.frameRate = projectionFrameRate
             session.musicTheme = music.theme
             session.musicSnapshot = currentMusic
-            phoneMusic.observeWhileSelected(session.source == .music)
+            phoneMusic.observeWhileSelected(session.source == .music || showMusic)
             if session.photoFrame == nil, let image = UIImage(contentsOfFile: photoURL.path) { session.photoFrame = image }
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--export-themes") { exportThemes() }
@@ -80,7 +80,7 @@ struct HomeView: View {
         .onChange(of: backgroundRide) { _, _ in updateLocation() }
         .onChange(of: session.source) { _, value in
             if value != .music { systemAudio.stop() }
-            phoneMusic.observeWhileSelected(value == .music)
+            phoneMusic.observeWhileSelected(value == .music || showMusic)
             updateLocation()
         }
         .onChange(of: telemetry.recording) { _, _ in updateLocation() }
@@ -92,7 +92,7 @@ struct HomeView: View {
         .onChange(of: demo) { _, _ in updateLocation() }
         .onChange(of: phase) { _, value in
             if value == .background || value == .active {
-                if value == .active { phoneMusic.observeWhileSelected(session.source == .music) }
+                if value == .active { phoneMusic.observeWhileSelected(session.source == .music || showMusic) }
                 session.setBackground(value == .background)
                 updateLocation()
             }
@@ -107,6 +107,9 @@ struct HomeView: View {
                 if let data = cropped.jpegData(compressionQuality: 0.92) { try? data.write(to: photoURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
                 session.source = .photo
             }
+        }
+        .onChange(of: showMusic) { _, visible in
+            phoneMusic.observeWhileSelected(session.source == .music || visible)
         }
         .sheet(isPresented: $showMusic) {
             MusicSettingsView(music: music, phone: phoneMusic, systemAudio: systemAudio,

@@ -79,6 +79,10 @@ public final class ScreenStream {
     }
     private static func annexB(_ data: Data) throws -> Data {
         if data.starts(with: [0, 0, 0, 1]) { _ = try AnnexB.units(in: data); return data }
+        return try lengthPrefixedAnnexB(data)
+    }
+
+    static func lengthPrefixedAnnexB(_ data: Data) throws -> Data {
         var offset = 0, output = Data()
         while offset < data.count {
             guard offset + 4 <= data.count else { throw ProtocolError.malformed(CWL("视频 NAL 长度")) }

@@ -1,6 +1,7 @@
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+import CryptoKit
 
 struct CarPlayCastView: View {
     @ObservedObject var session: ProjectionSession
@@ -11,6 +12,8 @@ struct CarPlayCastView: View {
     @AppStorage("carPlay.wifiChannel") private var channel = 36
     @AppStorage("carPlay.selectedWiFiPreset") private var selectedPresetID = ""
     @AppStorage("carWithin.address") private var address = ""
+    @AppStorage("carWithin.trustedHTTPSOrigin") private var trustedHTTPSOrigin = ""
+    @AppStorage("carWithin.trustedHTTPSRoot") private var trustedHTTPSRoot = Data()
     @AppStorage(CarPlayVehicleIcon.customKey) private var customVehicleIcon = Data()
     @AppStorage(CarPlayVehicleIcon.labelKey) private var vehicleIconLabel = CarPlayVehicleIcon.defaultLabel
     @StateObject private var wifiPresets = CarPlayWiFiPresets()
@@ -28,6 +31,10 @@ struct CarPlayCastView: View {
     @State private var importing = false
     @State private var confirmRemoval = false
     @State private var selectedVehicleID: UUID?
+    @State private var importingBrowserRoot = false
+    @State private var confirmBrowserRoot = false
+    @State private var pendingBrowserRoot: (origin: String, data: Data)?
+    @State private var browserRootError = ""
     #if DEBUG
     @State private var completedTestTouches = 0
     private var isTestingTouch: Bool { ProcessInfo.processInfo.arguments.contains("--verify-carplay-touch") }
@@ -57,6 +64,7 @@ struct CarPlayCastView: View {
     }
 
     private var wantsCarPlayLyrics: Bool { phoneMusic.source == .carPlay }
+    private var externalEndpoint: CarWithinFeed.Endpoint? { CarWithinFeed.endpoint(address) }
 
     var body: some View {
         Form {
@@ -107,23 +115,44 @@ struct CarPlayCastView: View {
             vehicleIconSection
 
             Section {
-                DisclosureGroup("接收外部 CarWithin 画面") {
-                    TextField("CarWithin 浏览器地址", text: $address)
+                DisclosureGroup("接收外部画面") {
+                    TextField("CarWithin 或 OpenXPlay 网页地址", text: $address)
                         .keyboardType(.URL).textContentType(.URL)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityIdentifier("carWithinAddress")
                     Button("连接外部画面源", systemImage: "play.circle") {
-                        session.source = .carPlay
-                        session.beginCarPlay(address)
-                    }.disabled(CarWithinFeed.endpoint(address) == nil)
-                    if !session.isLocalCarPlayRunning && session.carPlayStatus != "未连接" {
+                        let root = externalEndpoint?.httpsAuthority == trustedHTTPSOrigin ? trustedHTTPSRoot : nil
+                        session.beginCarPlay(address, trustedRoot: root)
+                    }.disabled(externalEndpoint == nil)
+                    if session.hasExternalCarPlaySource {
+                        Text(session.carPlayStatus).font(.footnote).foregroundStyle(.secondary)
+                        if session.hasCarPlayFrame && !session.canSendCarPlayTouch {
+                            Text("要在手机上触控，请使用外部源的网页接收地址。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                         Button("断开外部画面源", role: .destructive) { session.stopCarPlay() }
+                    } else if !address.isEmpty && externalEndpoint == nil {
+                        Text("请粘贴 CarWithin 或 OpenXPlay 的网页地址，或输入 IP:端口。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
+                    if let origin = externalEndpoint?.httpsAuthority { browserTrustRows(origin: origin) }
                 }
             }
         }
         .navigationTitle("CarPlay").navigationBarTitleDisplayMode(.inline)
         .onReceive(session.connection.$garage) { selectedVehicleID = $0.selectedID }
+        .alert("为此地址信任根证书？", isPresented: $confirmBrowserRoot, presenting: pendingBrowserRoot) { root in
+            Button("信任并连接") {
+                guard externalEndpoint?.httpsAuthority == root.origin else { return }
+                trustedHTTPSRoot = root.data
+                trustedHTTPSOrigin = root.origin
+                session.beginCarPlay(address, trustedRoot: root.data)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { root in
+            let fingerprint = SHA256.hash(data: root.data).map { String(format: "%02X", $0) }.joined(separator: ":")
+            Text("仅用于 \(root.origin)。请与 CarWithin 日志里的根证书 SHA-256 核对。\n\n\(fingerprint)")
+        }
         .onAppear {
             refreshIdentity()
             wifiPresets.reload()
@@ -174,6 +203,41 @@ struct CarPlayCastView: View {
             Button("移除", role: .destructive) {
                 do { try CarPlayIdentityVault.remove(); refreshIdentity() }
                 catch { importStatus = "无法删除本机认证记录" }
+            }
+        }
+    }
+
+    private func browserTrustRows(origin: String) -> some View {
+        Group {
+            Button("导入 CarWithin HTTPS 根证书", systemImage: "lock.shield") { importingBrowserRoot = true }
+                .fileImporter(isPresented: $importingBrowserRoot, allowedContentTypes: [.item]) { result in
+                    do {
+                        let url = try result.get()
+                        let accessed = url.startAccessingSecurityScopedResource()
+                        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                        let file = try FileHandle(forReadingFrom: url)
+                        defer { try? file.close() }
+                        guard let bytes = try file.read(upToCount: 32 * 1024 + 1),
+                              let certificate = CarWithinFeed.rootCertificateData(bytes) else {
+                            browserRootError = "请选择 CarWithin 导出的根证书文件（.cer 或 .crt）。"
+                            return
+                        }
+                        browserRootError = ""
+                        pendingBrowserRoot = (origin, certificate)
+                        confirmBrowserRoot = true
+                    } catch {
+                        browserRootError = "无法读取根证书文件。"
+                    }
+                }
+            if origin == trustedHTTPSOrigin && !trustedHTTPSRoot.isEmpty {
+                Button("移除此地址的证书信任", systemImage: "lock.slash") {
+                    trustedHTTPSOrigin = ""
+                    trustedHTTPSRoot = Data()
+                    if session.hasExternalCarPlaySource { session.stopCarPlay() }
+                }
+            }
+            if !browserRootError.isEmpty {
+                Text(browserRootError).font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
@@ -298,7 +362,7 @@ struct CarPlayCastView: View {
         #if DEBUG
         if isTestingTouch { return { _, _, down in if !down { completedTestTouches += 1 } } }
         #endif
-        guard session.isLocalCarPlayRunning else { return nil }
+        guard session.canSendCarPlayTouch else { return nil }
         return { x, y, down in session.sendCarPlayTouch(x: x, y: y, down: down) }
     }
 
@@ -380,8 +444,23 @@ struct CarPlayCastView: View {
 
     private var previewSection: some View {
         Section("2.4 英寸预览") {
+            Toggle("画面下方显示实时歌词", isOn: $session.showsCarPlayCaption)
+            if session.showsCarPlayCaption {
+                if session.canReconnectCarPlayForMusic && !wantsCarPlayLyrics {
+                    Button("重连以接收画面歌词", systemImage: "arrow.clockwise") {
+                        session.reconnectLocalCarPlayForMusic(preferArtwork: false)
+                    }
+                }
+                if session.hasExternalCarPlaySource {
+                    Text("外部画面显示源端绘制的歌词。本机 CarPlay 可在画面上叠加实时歌词。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if session.carPlayCaption == nil {
+                    Text("启动本机 CarPlay 并播放支持滚动歌词的歌曲。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             if hasPreview {
-                CarPlayPhonePreview(frames: previewFrames, reservedTop: session.reservedTop,
+                CarPlayPhonePreview(frames: previewFrames, reservedTop: session.reservedTop, caption: session.carPlayCaption,
                                     onTouch: touchHandler)
                     .aspectRatio(0.75, contentMode: .fit)
                     .frame(maxWidth: 320)

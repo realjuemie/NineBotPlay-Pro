@@ -54,7 +54,7 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
     private var manualLyrics: (track: String, timeline: LyricTimeline)?
     private var lyricTask: Task<Void, Never>?
     private var lyricQuery: OnlineLyrics.Track?
-    private var onlineLyrics: LyricTimeline?
+    private var onlineLyrics: OnlineLyrics.Match?
     private var artworkTask: Task<Void, Never>?
     private var artworkQuery: OnlineArtwork.Track?
     private var onlineArtwork: UIImage?
@@ -70,7 +70,7 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        usesOnlineLyrics = defaults.bool(forKey: "music.onlineLyrics")
+        usesOnlineLyrics = defaults.object(forKey: "music.onlineLyrics") as? Bool ?? true
         usesOnlineArtwork = defaults.bool(forKey: "music.onlineArtwork")
         carPlayTitleIsLyric = defaults.object(forKey: "music.carPlayTitleIsLyric") as? Bool ?? true
         let key = "music.captureSource"
@@ -146,14 +146,14 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
             timer = nil
         }
         if source == .carPlay { refreshCarPlay(); return }
-        setArtworkQuery(nil)
         manualArtwork = nil
-        guard observing else { setLyricQuery(nil); return }
+        guard observing else { setLyricQuery(nil); setArtworkQuery(nil); return }
 
-        guard authorization == .authorized else { publish(MusicSnapshot()); return }
+        guard authorization == .authorized else { setArtworkQuery(nil); publish(MusicSnapshot()); return }
         let player = MPMusicPlayerController.systemMusicPlayer
         guard let item = player.nowPlayingItem, let title = item.title, !title.isEmpty else {
             appleTrack = nil
+            setArtworkQuery(nil)
             publish(MusicSnapshot())
             return
         }
@@ -171,9 +171,14 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
         let nativeLyrics = appleTrack?.lyrics
         let plainLyrics = appleTrack?.staticLyrics ?? ""
         let album = item.albumTitle ?? ""
-        var next = MusicSnapshot(title: title, artist: item.artist ?? "", cover: appleTrack?.cover,
+        let artist = item.artist ?? ""
+        let duration = seconds(item.playbackDuration.rounded())
+        let coverQuery: OnlineArtwork.Track? = usesOnlineLyrics && appleTrack?.cover == nil && !artist.isEmpty
+            ? .init(title: title, artist: artist, album: album, seconds: duration) : nil
+        setArtworkQuery(coverQuery)
+        var next = MusicSnapshot(title: title, artist: artist, cover: appleTrack?.cover ?? onlineArtwork,
                                  origin: album.isEmpty ? "Apple Music" : album, externalID: key,
-                                 duration: seconds(item.playbackDuration), playing: player.playbackState == .playing)
+                                 duration: duration, playing: player.playbackState == .playing, suppressMissingContent: true)
         let time = player.currentPlaybackTime
         if snapshot.trackIdentity != next.trackIdentity { lyricsImportError = "" }
         if manualLyrics?.track != next.trackIdentity { manualLyrics = nil }
@@ -182,7 +187,7 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
         } else {
             setLyricQuery(nil)
         }
-        let timeline = manualLyrics?.timeline ?? nativeLyrics ?? onlineLyrics
+        let timeline = manualLyrics?.timeline ?? nativeLyrics ?? onlineLyrics?.timeline
         let validTime = time.isFinite ? max(0, time) : 0
         next.second = seconds(validTime)
         if let timeline {
@@ -190,10 +195,10 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
             next.current = lyrics.current
             next.next = lyrics.next
         } else {
-            next.current = plainLyrics
+            next.current = onlineLyrics?.plain ?? plainLyrics
         }
         publish(next)
-        let status = onlineLyrics != nil ? "已匹配 LRCLIB 同步歌词" : timeline != nil ? "已同步歌词"
+        let status = onlineLyrics != nil ? (onlineLyrics?.timeline != nil ? "已匹配 LRCLIB 同步歌词" : "已匹配 LRCLIB 静态歌词") : timeline != nil ? "已同步歌词"
             : lyricTask != nil ? "正在查找同步歌词" : plainLyrics.isEmpty ? "这首歌暂无同步歌词" : "已读取静态歌词"
         if lyricsStatus != status { lyricsStatus = status }
     }
@@ -211,7 +216,7 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
         let title = carPlayTitleIsLyric && !info.artist.isEmpty ? info.artist : info.title
         let artist = carPlayTitleIsLyric ? "" : info.artist
         let displayedTitle = title.isEmpty ? "CarPlay 音乐" : title
-        let line = carPlayTitleIsLyric && info.title != title ? info.title : ""
+        let line = carPlayTitleIsLyric ? info.rollingLyric ?? "" : ""
         let coverTrack = carPlayCoverTrack
         if manualArtwork?.track != coverTrack { manualArtwork = nil }
         setArtworkQuery(usesOnlineArtwork && info.artwork == nil && manualArtwork == nil ? coverTrack : nil)
@@ -251,12 +256,12 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
                 guard let self, !Task.isCancelled, self.artworkQuery == query else { return }
                 self.onlineArtwork = data.flatMap { MusicLibrary.thumbnail($0) }
                 self.artworkTask = nil
-                self.refreshCarPlay()
+                self.refresh()
             } catch {
                 guard let self, !Task.isCancelled, self.artworkQuery == query else { return }
                 self.artworkLookupFailed = true
                 self.artworkTask = nil
-                self.refreshCarPlay()
+                self.refresh()
             }
         }
     }

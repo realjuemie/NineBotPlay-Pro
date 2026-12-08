@@ -38,6 +38,9 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
     var musicSnapshot = MusicSnapshot()
     var musicTheme: MusicTheme = .lyrics
     @Published private(set) var carPlayMusic: CarPlayMusicInfo?
+    @Published var showsCarPlayCaption = UserDefaults.standard.bool(forKey: "carPlay.showsCaption") {
+        didSet { UserDefaults.standard.set(showsCarPlayCaption, forKey: "carPlay.showsCaption") }
+    }
     @Published private var carPlayMusicMode: CarPlayMusicMode = .videoOnly
     @Published private(set) var carPlayMusicFailures: [String] = []
     @Published private(set) var carPlayMusicStatus: CarPlayMusicStatus?
@@ -51,6 +54,12 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
         (carPlayMusicFailures + [carPlayMusicStatus?.message].compactMap { $0 }).joined(separator: "\n")
     }
     var carPlayAvailable: Bool { isLocalCarPlayRunning || hasCarPlayFrame }
+    var hasExternalCarPlaySource: Bool { carPlayFeed != nil }
+    var canSendCarPlayTouch: Bool { isLocalCarPlayRunning || carPlayFeed?.canSendTouch == true }
+    var carPlayCaption: String? {
+        guard showsCarPlayCaption, isLocalCarPlayRunning else { return nil }
+        return carPlayMusic?.rollingLyric
+    }
     var reservedTop = SmallDisplay.defaultReservedTop {
         didSet { if oldValue != reservedTop { resetPicture() } }
     }
@@ -71,6 +80,7 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
     private var carPlayTimer: Timer?
     private var latestCarPlayImage: CGImage?
     private var cachedCarPlayFrame: UIImage?
+    private var cachedCarPlayCaption: String?
     private var lastFrameKey: String?
     private var cachedDashboard: CGImage?
     private var lastTick = Date.distantPast
@@ -110,16 +120,19 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
     func beginLocalCarPlay(ssid: String, password: String, channel: UInt8, vehicleIcon: Data? = nil,
                            vehicleIconLabel: String = CarPlayVehicleIcon.defaultLabel, receiveMusic: Bool) {
         carPlayMusicFailures.removeAll()
+        let mode: CarPlayMusicMode = receiveMusic ? .lyricsAndArtwork : showsCarPlayCaption ? .lyrics : .videoOnly
         startLocalCarPlay(ssid: ssid, password: password, channel: channel, vehicleIcon: vehicleIcon,
-                          vehicleIconLabel: vehicleIconLabel, music: receiveMusic ? .lyricsAndArtwork : .videoOnly)
+                          vehicleIconLabel: vehicleIconLabel, music: mode)
     }
 
-    func reconnectLocalCarPlayForMusic() {
+    func reconnectLocalCarPlayForMusic(preferArtwork: Bool = true) {
         guard canReconnectCarPlayForMusic, let config = localCarPlayConfig else { return }
-        let music: CarPlayMusicMode = carPlayMusicEnabled || !carPlayMusicFailures.isEmpty ? .lyrics : .lyricsAndArtwork
+        let canTryArtwork = preferArtwork && !carPlayMusicEnabled && carPlayMusicFailures.isEmpty
+        let music: CarPlayMusicMode = canTryArtwork ? .lyricsAndArtwork : .lyrics
         carPlayMusicFailures.removeAll()
         startLocalCarPlay(ssid: config.ssid, password: config.password, channel: config.wifiChannel,
-                          vehicleIcon: config.vehicleIcon, vehicleIconLabel: config.vehicleIconLabel, music: music)
+                          vehicleIcon: config.vehicleIcon, vehicleIconLabel: config.vehicleIconLabel,
+                          music: music, projectionSource: source)
     }
 
     private func startLocalCarPlay(ssid: String, password: String, channel: UInt8, vehicleIcon: Data?,
@@ -211,22 +224,27 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
     }
 
     func sendCarPlayTouch(x: Double, y: Double, down: Bool) {
+        if let carPlayFeed {
+            carPlayFeed.touch(x: x, y: y, down: down)
+            return
+        }
         guard let config = localCarPlayConfig else { return }
         let width = UInt16((min(1, max(0, x)) * Double(config.width - 1)).rounded())
         let height = UInt16((min(1, max(0, y)) * Double(config.height - 1)).rounded())
         localCarPlay?.touch(x: width, y: height, down: down)
     }
 
-    func beginCarPlay(_ address: String) {
-        stopCarPlay()
+    func beginCarPlay(_ address: String, trustedRoot: Data? = nil) {
         guard let endpoint = CarWithinFeed.endpoint(address) else {
-            carPlayStatus = "请输入 CarWithin 显示的浏览器地址"
+            carPlayStatus = "请输入 CarWithin 或 OpenXPlay 的网页地址"
             return
         }
+        stopCarPlay()
+        source = .carPlay
         let feed = CarWithinFeed(frames: phoneFrames)
         carPlayFeed = feed
-        carPlayStatus = "等待 CarWithin 画面"
-        feed.start(endpoint)
+        carPlayStatus = "等待外部 CarPlay 画面"
+        feed.start(endpoint, trustedRoot: trustedRoot)
         startCarPlayUpdates()
     }
     private func startCarPlayUpdates() {
@@ -257,6 +275,7 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
         carPlayTimer = nil
         latestCarPlayImage = nil
         cachedCarPlayFrame = nil
+        cachedCarPlayCaption = nil
         hasCarPlayFrame = false
         phoneFrames = CarPlayFrameStore()
         carPlayStatus = message
@@ -295,7 +314,7 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
                 }
             }
         } else if let carPlayFeed {
-            let (frame, message) = carPlayFeed.current(now: now)
+            let (frame, message) = carPlayFeed.current()
             image = frame
             if carPlayStatus != message { carPlayStatus = message }
         } else { return }
@@ -391,8 +410,11 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
                 latestCarPlayImage = image
                 cachedCarPlayFrame = nil
             }
-            if cachedCarPlayFrame == nil {
-                cachedCarPlayFrame = SmallDisplay.compose(UIImage(cgImage: image), reservedTop: reservedTop, fill: false)
+            let caption = carPlayCaption
+            if cachedCarPlayFrame == nil || cachedCarPlayCaption != caption {
+                cachedCarPlayFrame = SmallDisplay.compose(UIImage(cgImage: image), reservedTop: reservedTop,
+                                                           fill: false, caption: caption)
+                cachedCarPlayCaption = caption
             }
             return cachedCarPlayFrame?.cgImage
         }
@@ -495,10 +517,18 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
         }
         lastTick = now
         if connection.phase == .failed || connection.phase == .unavailable { stop(connection.status); return }
+        if connection.phase == .idle && frames > 0 { stop(connection.status); return }
         guard connection.phase == .active, connection.videoChannelReady else {
             let message = connection.phase == .active ? "未发现小屏视频通道" : connection.status
             if status != message { status = message }
             if channelStarted != nil {
+                epoch = UUID()
+                encoding = false
+                encoderNeedsRestart = true
+                packetizer = SmallScreenPacketizer()
+                timestamp = 0
+                lastFrameSent = nil
+                framePacing = ProjectionFramePacing(at: uptime, ceiling: fellBackToCompatibility ? 10 : frameRate.ceiling)
                 started = now
                 channelStarted = nil
                 receiverResponded = false

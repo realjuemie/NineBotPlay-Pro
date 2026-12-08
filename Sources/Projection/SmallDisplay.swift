@@ -5,9 +5,13 @@ enum SmallDisplay {
     static let height = 320
     static let defaultReservedTop = 34
     static let clearance = 34...64
+    static let captionHeight: CGFloat = 46
+    static let captionFontSize: CGFloat = 16
+    static let captionHorizontalPadding: CGFloat = 8
 
     static func compose(_ image: UIImage, reservedTop: Int, fill: Bool, zoom: CGFloat = 1,
-                        offset: CGSize = .zero, width: CGFloat = CGFloat(SmallDisplay.width)) -> UIImage {
+                        offset: CGSize = .zero, width: CGFloat = CGFloat(SmallDisplay.width),
+                        caption: String? = nil) -> UIImage {
         let scale = width / CGFloat(Self.width)
         let top = CGFloat(reservedTop) * scale
         let height = CGFloat(Self.height) * scale
@@ -19,10 +23,39 @@ enum SmallDisplay {
         return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { ctx in
             UIColor.black.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.cgContext.saveGState()
             ctx.cgContext.clip(to: content)
             ctx.cgContext.interpolationQuality = .high
             image.draw(in: rect)
+            ctx.cgContext.restoreGState()
+            if let caption {
+                let visible = content.intersection(rect)
+                let bandHeight = min(visible.height, captionHeight * scale)
+                let inset = captionHorizontalPadding * scale
+                guard visible.width > 2 * inset, bandHeight > 6 * scale else { return }
+                let band = CGRect(x: visible.minX, y: visible.maxY - bandHeight, width: visible.width, height: bandHeight)
+                UIColor.black.withAlphaComponent(0.82).setFill()
+                ctx.fill(band)
+                drawCaption(caption, in: band.insetBy(dx: inset, dy: 0), scale: scale)
+            }
         }
+    }
+
+    private static func drawCaption(_ caption: String, in band: CGRect, scale: CGFloat) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byTruncatingTail
+        let line = NSAttributedString(string: caption, attributes: [
+            .font: UIFont.systemFont(ofSize: captionFontSize * scale, weight: .semibold),
+            .foregroundColor: UIColor.white,
+            .paragraphStyle: paragraph
+        ])
+        let available = band.insetBy(dx: 0, dy: 3 * scale)
+        let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+        let measured = line.boundingRect(with: available.size, options: options, context: nil)
+        let height = min(available.height, ceil(measured.height))
+        let rect = CGRect(x: available.minX, y: available.midY - height / 2, width: available.width, height: height)
+        line.draw(with: rect, options: options, context: nil)
     }
 
     private static func imageRect(size: CGSize, in content: CGRect, fill: Bool, zoom: CGFloat,

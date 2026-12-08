@@ -54,6 +54,11 @@ struct CarPlayMusicInfo {
     private var elapsed: Double = 0
     private var sampledAt: TimeInterval = 0
 
+    var rollingLyric: String? {
+        guard !title.isEmpty, !artist.isEmpty, title != artist else { return nil }
+        return title
+    }
+
     static func subscribe(artwork: Bool) throws -> IAP2Message {
         func attributes(_ id: UInt16, _ fields: [UInt16]) throws -> IAP2Parameter {
             let data = try fields.reduce(into: Data()) { $0.append(try IAP2Parameter(id: $1, value: Data()).encoded()) }

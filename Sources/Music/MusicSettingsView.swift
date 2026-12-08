@@ -46,8 +46,8 @@ struct MusicSettingsView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if phone.source == .appleMusic {
-                        Toggle("联网匹配同步歌词", isOn: $phone.usesOnlineLyrics)
-                        Text("打开后会把曲名、歌手、专辑和时长发送给 LRCLIB 查询。")
+                        Toggle("联网匹配歌词与封面", isOn: $phone.usesOnlineLyrics)
+                        Text("用曲名、歌手、专辑及时长向 LRCLIB 匹配歌词，并用 MusicBrainz 查找缺失的封面。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -86,7 +86,7 @@ struct MusicSettingsView: View {
     private var lyricsPreview: some View {
         let playing = phone.source == .local ? music.snapshot : phone.snapshot
         return Section("歌词预览") {
-            Text(playing.current.isEmpty ? "等待同步歌词" : playing.current)
+            Text(playing.current.isEmpty && !playing.suppressMissingContent ? "等待同步歌词" : playing.current)
                 .font(playing.current.isEmpty ? .body : .title2.weight(.semibold))
                 .foregroundStyle(playing.current.isEmpty ? .secondary : .primary)
                 .textSelection(.enabled)

@@ -107,7 +107,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         // Command/auth writes have priority. Only an entire unsent frame is dropped upstream.
         guard outgoing.isEmpty else { return }
         if !videoPackets.isEmpty && Date().timeIntervalSince(videoQueuedAt) > 3 {
-            clearVideo(); fail(CWL("视频写入阻塞，请重新连接。"), retryable: false); return
+            clearVideo(); fail(CWL("视频写入阻塞，正在恢复连接。"), retryable: true); return
         }
         guard !waitingVideoWrite else { return }
         var enqueuedBytes = 0
@@ -205,6 +205,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private var retries = 0
     private var pairingAckWaitRetries = 0
     private var reconnectCount = 0
+    private var lastActiveProjectionLoss: TimeInterval?
     private var pairingDeadline: UInt64 = 0
     private var disconnecting = false
     private var reconnectAfterDisconnect = false
@@ -405,6 +406,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     func startProjection() {
         guard let vehicle = garage.selected, pendingProjection == nil else { return }
         if purpose == .projection && wantsSession { return }
+        lastActiveProjectionLoss = nil
         stopScan()
         pendingProjection = vehicle
         cancelPairing()
@@ -918,12 +920,23 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         }
     }
 
+    private func shouldYieldAfterProjectionLoss() -> Bool {
+        guard purpose == .projection, phase == .active, wantsSession else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        let previous = lastActiveProjectionLoss
+        lastActiveProjectionLoss = now
+        return previous.map { now - $0 < 30 } ?? false
+    }
+
+    private static let projectionYieldMessage = "仪表短时间内连续断开，已释放蓝牙。退出官方 App 的车辆连接后，可一键恢复投屏。"
+
     private func fail(_ message: String, retryable: Bool) {
         logBLE("状态失败(phase=\(phase.rawValue), retryable=\(retryable), reconnectCount=\(reconnectCount))：\(message)")
         reconnectTask?.cancel()
         reconnectTask = nil
-        let shouldReconnect = retryable && wantsSession && reconnectCount < 5
-        transition(shouldReconnect ? .reconnecting : .failed, message)
+        let shouldYield = retryable && shouldYieldAfterProjectionLoss()
+        let shouldReconnect = retryable && !shouldYield && wantsSession && reconnectCount < 5
+        transition(shouldReconnect ? .reconnecting : .failed, shouldYield ? Self.projectionYieldMessage : message)
         if !shouldReconnect { finishAttempt() }
         resetAttempt()
         reconnectAfterDisconnect = shouldReconnect
@@ -973,7 +986,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         }
         reconnectTask?.cancel()
         reconnectCount += 1
-        let delay = min(20.0, pow(2.0, Double(reconnectCount)))
+        let delay = min(20.0, pow(2.0, Double(reconnectCount + (purpose == .projection ? 1 : 0))))
         let message = autoPairOnPrecomm
             ? CWL("正在重置配对会话，{1} 秒后重连（{2}/5），请先不要按 P 键…", [String(Int(delay)), String(reconnectCount)])
             : CWL("连接中断，{1} 秒后重连（{2}/5）；不会自动重新配对。", [String(Int(delay)), String(reconnectCount)])
@@ -1141,6 +1154,10 @@ extension NinebotVehicleConnection: @preconcurrency CBCentralManagerDelegate {
             fail(CWL("配对连接已中断，已停止自动重试；待确认密钥已保留。"), retryable: false)
             return
         }
+        if !disconnecting && shouldYieldAfterProjectionLoss() {
+            fail(Self.projectionYieldMessage, retryable: false)
+            return
+        }
         let retry = wantsSession && (reconnectAfterDisconnect || phase != .stopping)
         resetAttempt()
         peripheral = nil
@@ -1254,7 +1271,7 @@ extension NinebotVehicleConnection: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ item: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         guard isCurrent(item), !disconnecting, characteristic.service?.uuid == Self.videoService else { return }
         waitingVideoWrite = false
-        if let error { clearVideo(); fail("视频写入失败：" + error.localizedDescription, retryable: false); return }
+        if let error { clearVideo(); fail("视频写入失败：" + error.localizedDescription, retryable: true); return }
         pumpVideo()
     }
 

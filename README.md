@@ -1,4 +1,4 @@
-# NineBotPlay Pro 0.6.6 · 实验版
+# NineBotPlay Pro 0.6.11 · 实验版
 
 目标：九号 MZ MIX 2024 / 2.4 英寸仪表 1.5.6。原生 SwiftUI。用户已在该车型上确认配对和出画。新增路径仍需分别实车复测。
 
@@ -48,7 +48,11 @@
 - **Apple Music** · 选择此来源并完成一次媒体资料授权，随后直接在音乐 App 播放。仪表跟随曲名、歌手、可用的封面和进度。歌曲资料提供的歌词可以显示；只有带时间戳的 LRC 才随进度滚动。参考 [Apple 的系统音乐播放器文档](https://developer.apple.com/documentation/mediaplayer/mpmusicplayercontroller/systemmusicplayer)。
 - **本地音频** · 可选本地音频和封面，也可为歌曲导入 LRC。
 
-在 Apple Music 来源下，可自行开启联网匹配同步歌词。应用把曲名、歌手、专辑和时长发送给 LRCLIB，校验匹配结果后随播放进度显示。支持手动导入 LRC 覆盖当前曲目。[LRCLIB 接口](https://lrclib.net/docs)
+在 Apple Music 来源下，「联网匹配歌词与封面」用曲名、歌手、专辑和时长向 LRCLIB 查询歌词，缺少封面时用相同的曲目信息查询 MusicBrainz 和 Cover Art Archive。完成系统媒体资料授权即可使用，无需 Apple 开发者账号。匹配不到时对应区域留空。手动导入的 LRC 优先显示。[LRCLIB 接口](https://lrclib.net/docs)
+
+本机 CarPlay 可在「2.4 英寸预览」打开「画面下方显示实时歌词」，在画面内叠字并保持视频显示区域。外部 CarWithin 和 [OpenXPlay](https://github.com/OpenXPlay/OpenXPlay-Stream) 的网页接收地址支持手机预览触控。
+
+仪表短时间内反复断线时，投屏会释放蓝牙。使用官方九号出行操作车辆前，可在连接页先停止投屏，随后用原配对一键恢复。
 
 九号出行 6.10.14 的静态分析确认原厂 App 有仪表「多媒体蓝牙」配对与状态处理组件。包内的 `songLyric` 字段属于微信分享对象。原厂仪表可通过自己的多媒体蓝牙链路显示播放信息。当前尚未确认这条车机链路会把歌词回传给投屏 App。[九号官方资料](https://www.segway.com/content/dam/segway-ninebot/cn/zh_cn/explore/esg/九号有限公司2024年可持续发展报告.pdf#page=41)
 
@@ -60,7 +64,7 @@ iPhone 仍需要加入一个 Wi-Fi 局域网来启动本机 CarPlay。Wi-Fi 可�
 查阅了 [Apple 的无线 CarPlay 连接说明](https://support.apple.com/en-euro/guide/iphone/iph6860e6b53/27/ios/27)、[CarWithin 的同机热点实验](https://github.com/xmz28/CarWithin/pull/57) 和 [OpenXPlay 的直连与中继方案](https://openxplay.org/en/how-it-works)。现有资料没有证实同一台 iPhone 在关闭 Wi-Fi、无外部设备时能仅凭蜂窝数据稳定启动 CarPlay。OpenXPlay 的直连需要车机支持相应的 Wi-Fi 方案，中继则使用另一台设备。
 
 ## LiveContainer 安装
-导入 dist/NineBotPlay-Pro-0.6.6-resign.ipa，允许容器完成应用重签名。包内自带 ad-hoc 签名用于结构校验，不是 Apple 安装证书。
+导入 dist/NineBotPlay-Pro-0.6.11-resign.ipa，允许容器完成应用重签名。包内自带 ad-hoc 签名用于结构校验，不是 Apple 安装证书。
 
 若显示“数据文件夹未创建”：长按应用 → 设置 → 容器 → 创建数据文件夹 → 输入名称 → 设置为默认容器 → 再启动。这一步由 LiveContainer 管理，无法靠 App 在启动前自行创建。不要直接删除其他已有容器数据。
 

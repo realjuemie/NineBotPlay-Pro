@@ -22,6 +22,7 @@ struct MusicSnapshot {
     var duration = 0
     var playing = false
     var demo = false
+    var suppressMissingContent = false
     var hasTrack: Bool { duration > 0 || !externalID.isEmpty }
     var trackIdentity: String { externalID.isEmpty ? title : externalID }
 
@@ -32,7 +33,8 @@ struct MusicSnapshot {
     }
 
     var renderKey: String {
-        [title, artist, origin, externalID, current, next, String(second), String(duration), String(playing)].joined(separator: "\u{1f}")
+        [title, artist, origin, externalID, current, next, String(second), String(duration), String(playing),
+         String(suppressMissingContent)].joined(separator: "\u{1f}")
     }
 }
 
