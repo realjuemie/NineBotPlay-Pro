@@ -79,7 +79,7 @@ struct LyricTimeline: Equatable {
         cues = compact
     }
 
-    func lyrics(at time: TimeInterval) -> (current: String, next: String) {
+    func lyrics(at time: TimeInterval, paginateCurrent: Bool = true) -> (current: String, next: String) {
         var lower = 0, upper = cues.count
         while lower < upper {
             let mid = (lower + upper) / 2
@@ -88,7 +88,7 @@ struct LyricTimeline: Equatable {
         let next = lower < cues.count ? cues[lower].text : ""
         guard lower > 0 else { return ("", next) }
         let current = cues[lower - 1]
-        if current.text.count <= 24 { return (current.text, next) }
+        if !paginateCurrent || current.text.count <= 24 { return (current.text, next) }
         let pages = stride(from: 0, to: current.text.count, by: 24).map {
             String(current.text.dropFirst($0).prefix(24)).trimmingCharacters(in: .whitespacesAndNewlines)
         }

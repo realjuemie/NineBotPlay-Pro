@@ -63,6 +63,9 @@ struct HomeView: View {
             if phoneMusic.source == .appleMusic || phoneMusic.source == .carPlay { session.musicSnapshot = $0 }
         }
         .onReceive(session.$carPlayMusic) { phoneMusic.receiveCarPlayMusic($0) }
+        .onReceive(session.$showsCarPlayCaption) { phoneMusic.observeCarPlayCaption($0) }
+        .onReceive(phoneMusic.$carPlaySyncedLyrics) { session.carPlaySyncedLyrics = $0 }
+        .onReceive(phoneMusic.$carPlayTitleIsLyric) { session.showsCarPlayRollingLyrics = $0 }
         .onChange(of: phoneMusic.source) { _, value in
             if value != .systemAudio { systemAudio.stop() }
             session.musicSnapshot = currentMusic

@@ -32,13 +32,19 @@ struct CarPlayPhonePreview: UIViewRepresentable {
         var caption: String? {
             didSet {
                 guard caption != oldValue else { return }
-                captionLabel.text = caption
+                let rows = caption.map(SmallDisplay.captionRows) ?? []
+                captionLabel.text = rows.first
+                captionLabel.numberOfLines = rows.count == 2 ? 1 : 2
+                nextCaptionLabel.text = rows.dropFirst().first
+                nextCaptionLabel.isHidden = rows.count < 2
                 accessibilityValue = caption
             }
         }
         private var onTouch: ((Double, Double, Bool) -> Void)?
         private let content = CALayer()
+        private let captionBand = UIView()
         private let captionLabel = UILabel()
+        private let nextCaptionLabel = UILabel()
         private var displayed: CGImage?
         private var link: CADisplayLink?
         private var contact: CGPoint?
@@ -51,12 +57,16 @@ struct CarPlayPhonePreview: UIViewRepresentable {
             content.contentsGravity = .resizeAspect
             content.magnificationFilter = .linear
             layer.addSublayer(content)
-            captionLabel.numberOfLines = 2
-            captionLabel.textAlignment = .center
+            captionBand.isUserInteractionEnabled = false
+            captionBand.backgroundColor = .black.withAlphaComponent(0.82)
+            addSubview(captionBand)
             captionLabel.textColor = .white
-            captionLabel.backgroundColor = .black.withAlphaComponent(0.82)
-            captionLabel.lineBreakMode = .byTruncatingTail
-            addSubview(captionLabel)
+            nextCaptionLabel.textColor = SmallDisplay.nextCaptionColor
+            for label in [captionLabel, nextCaptionLabel] {
+                label.textAlignment = .center
+                label.lineBreakMode = .byTruncatingTail
+                captionBand.addSubview(label)
+            }
             pointer.minimumPressDuration = 0
             pointer.allowableMovement = .greatestFiniteMagnitude
             pointer.delegate = self
@@ -87,12 +97,18 @@ struct CarPlayPhonePreview: UIViewRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             content.frame = CGRect(x: 0, y: top, width: bounds.width, height: bounds.height - top)
-            captionLabel.isHidden = caption == nil || displayed == nil
+            captionBand.isHidden = caption == nil || displayed == nil
             if let displayed, caption != nil {
                 let picture = AVMakeRect(aspectRatio: CGSize(width: displayed.width, height: displayed.height), insideRect: content.frame)
                 let band = min(picture.height, SmallDisplay.captionHeight * scale)
-                captionLabel.frame = CGRect(x: picture.minX, y: picture.maxY - band, width: picture.width, height: band)
+                captionBand.frame = CGRect(x: picture.minX, y: picture.maxY - band, width: picture.width, height: band)
+                let padding = SmallDisplay.captionHorizontalPadding * scale
+                let rows = captionBand.bounds.insetBy(dx: padding, dy: 0)
+                let (current, next) = rows.divided(atDistance: rows.height / 2, from: .minYEdge)
+                captionLabel.frame = nextCaptionLabel.isHidden ? rows : current
+                nextCaptionLabel.frame = next
                 captionLabel.font = .systemFont(ofSize: max(1, SmallDisplay.captionFontSize * scale), weight: .semibold)
+                nextCaptionLabel.font = captionLabel.font
             }
             CATransaction.commit()
         }

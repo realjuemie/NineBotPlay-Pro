@@ -11,6 +11,16 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+struct CarPlayLyricLines: Equatable {
+    let current: String
+    let next: String
+
+    var caption: String {
+        [current, next].map { $0.split(whereSeparator: \.isNewline).joined(separator: " ") }
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+}
+
 @MainActor final class PhoneMusicCapture: ObservableObject {
     @Published var source: MusicCaptureSource {
         didSet {
@@ -26,11 +36,19 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
     @Published private(set) var lyricsStatus = ""
     @Published private(set) var lyricsImportError = ""
     @Published private(set) var carPlayCoverStatus = ""
+    @Published private(set) var carPlaySyncStatus = ""
+    @Published private(set) var carPlaySyncedLyrics: CarPlayLyricLines?
     @Published private(set) var authorization: MPMediaLibraryAuthorizationStatus = .notDetermined
     @Published var carPlayTitleIsLyric: Bool {
         didSet {
             defaults.set(carPlayTitleIsLyric, forKey: "music.carPlayTitleIsLyric")
-            if source == .carPlay { refreshCarPlay() }
+            refresh()
+        }
+    }
+    @Published var usesCarPlayOnlineLyrics: Bool {
+        didSet {
+            defaults.set(usesCarPlayOnlineLyrics, forKey: "music.carPlayOnlineLyrics")
+            refresh()
         }
     }
     @Published var usesOnlineLyrics: Bool {
@@ -51,6 +69,10 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
     private var selected = false
     private var appleTrack: AppleTrack?
     private var carPlayTrack: CarPlayMusicInfo?
+    private var observesCarPlayCaption = false
+    private var carPlayLyricQuery: OnlineLyrics.Track?
+    private var carPlayLyricTask: Task<Void, Never>?
+    private var carPlayTimeline: LyricTimeline?
     private var manualLyrics: (track: String, timeline: LyricTimeline)?
     private var lyricTask: Task<Void, Never>?
     private var lyricQuery: OnlineLyrics.Track?
@@ -72,6 +94,7 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
         self.defaults = defaults
         usesOnlineLyrics = defaults.object(forKey: "music.onlineLyrics") as? Bool ?? true
         usesOnlineArtwork = defaults.bool(forKey: "music.onlineArtwork")
+        usesCarPlayOnlineLyrics = defaults.bool(forKey: "music.carPlayOnlineLyrics")
         carPlayTitleIsLyric = defaults.object(forKey: "music.carPlayTitleIsLyric") as? Bool ?? true
         let key = "music.captureSource"
         let saved = defaults.string(forKey: key)
@@ -84,7 +107,7 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
         }
     }
 
-    deinit { timer?.invalidate(); lyricTask?.cancel(); artworkTask?.cancel() }
+    deinit { timer?.invalidate(); lyricTask?.cancel(); artworkTask?.cancel(); carPlayLyricTask?.cancel() }
 
     func observeWhileSelected(_ selected: Bool) {
         self.selected = selected
@@ -94,7 +117,13 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
 
     func receiveCarPlayMusic(_ state: CarPlayMusicInfo?) {
         carPlayTrack = state
-        if source == .carPlay { refresh() }
+        if source == .carPlay || observesCarPlayCaption { refresh() }
+    }
+
+    func observeCarPlayCaption(_ enabled: Bool) {
+        guard observesCarPlayCaption != enabled else { return }
+        observesCarPlayCaption = enabled
+        refresh()
     }
 
     var carPlayCoverTrack: OnlineArtwork.Track? {
@@ -134,9 +163,11 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
     }
 
     private func refresh() {
-        let observing = (selected && source == .appleMusic) || (source == .carPlay && carPlayTrack != nil)
+        let observingAppleMusic = selected && source == .appleMusic
+        let observingCarPlay = carPlayTrack != nil && (source == .carPlay || (observesCarPlayCaption && usesCarPlayOnlineLyrics))
+        let observing = observingAppleMusic || observingCarPlay
         if observing && timer == nil {
-            let newTimer = Timer(timeInterval: 0.30, repeats: true) { [weak self] _ in
+            let newTimer = Timer(timeInterval: 0.20, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.refresh() }
             }
             RunLoop.main.add(newTimer, forMode: .common)
@@ -145,9 +176,10 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
             timer?.invalidate()
             timer = nil
         }
+        refreshCarPlayLyrics()
         if source == .carPlay { refreshCarPlay(); return }
         manualArtwork = nil
-        guard observing else { setLyricQuery(nil); setArtworkQuery(nil); return }
+        guard observingAppleMusic else { setLyricQuery(nil); setArtworkQuery(nil); return }
 
         guard authorization == .authorized else { setArtworkQuery(nil); publish(MusicSnapshot()); return }
         let player = MPMusicPlayerController.systemMusicPlayer
@@ -233,11 +265,66 @@ enum MusicCaptureSource: String, CaseIterable, Identifiable {
         let snapshot = MusicSnapshot(title: displayedTitle, artist: artist, cover: cover,
                                      origin: info.album.isEmpty ? info.app : info.album,
                                      externalID: "carPlay-" + displayedTitle,
-                                     current: line, second: seconds(info.position(at: ProcessInfo.processInfo.systemUptime)),
+                                     current: carPlaySyncedLyrics?.current ?? line, next: carPlaySyncedLyrics?.next ?? "",
+                                     second: seconds(info.position(at: ProcessInfo.processInfo.systemUptime)),
                                      duration: seconds(info.duration), playing: info.playing)
         publish(snapshot)
-        let status = line.isEmpty ? "已接收 CarPlay 曲目信息" : "正在接收滚动歌词"
+        let status = usesCarPlayOnlineLyrics ? carPlaySyncStatus : (line.isEmpty ? "已接收 CarPlay 曲目信息" : "正在接收滚动歌词")
         if lyricsStatus != status { lyricsStatus = status }
+    }
+
+    private func refreshCarPlayLyrics() {
+        var lines: CarPlayLyricLines?
+        var status = ""
+        defer {
+            if carPlaySyncedLyrics != lines { carPlaySyncedLyrics = lines }
+            if carPlaySyncStatus != status { carPlaySyncStatus = status }
+        }
+        guard usesCarPlayOnlineLyrics, source == .carPlay || observesCarPlayCaption else {
+            setCarPlayLyricQuery(nil)
+            return
+        }
+        guard let info = carPlayTrack else {
+            setCarPlayLyricQuery(nil)
+            status = "等待本机 CarPlay 提供曲目信息"
+            return
+        }
+        let title = carPlayTitleIsLyric ? info.artist : info.title
+        let duration = seconds(info.duration.rounded())
+        guard !title.isEmpty, (1...3600).contains(duration) else {
+            setCarPlayLyricQuery(nil)
+            status = "等待曲名和歌曲时长"
+            return
+        }
+        let query = OnlineLyrics.Track(title: title, artist: carPlayTitleIsLyric ? "" : info.artist,
+                                      album: info.album, duration: duration)
+        setCarPlayLyricQuery(query)
+        guard let timeline = carPlayTimeline else {
+            status = carPlayLyricTask != nil ? "正在匹配 LRCLIB 同步歌词" : "LRCLIB 暂无可用的同步歌词"
+            return
+        }
+        guard info.hasPlaybackPosition else { status = "已匹配同步歌词，等待播放进度"; return }
+        let lyrics = timeline.lyrics(at: info.position(at: ProcessInfo.processInfo.systemUptime), paginateCurrent: false)
+        lines = CarPlayLyricLines(current: lyrics.current, next: lyrics.next)
+        status = "已匹配 LRCLIB 同步歌词"
+    }
+
+    private func setCarPlayLyricQuery(_ query: OnlineLyrics.Track?) {
+        guard carPlayLyricQuery != query else { return }
+        carPlayLyricTask?.cancel()
+        carPlayLyricTask = nil
+        carPlayLyricQuery = query
+        carPlayTimeline = nil
+        guard let query else { return }
+        carPlayLyricTask = Task { [weak self] in
+            // CarPlay can send the title, album and duration in separate updates.
+            guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
+            let timeline = await OnlineLyrics.fetchCarPlay(query)
+            guard let self, !Task.isCancelled, self.carPlayLyricQuery == query else { return }
+            self.carPlayTimeline = timeline
+            self.carPlayLyricTask = nil
+            self.refresh()
+        }
     }
 
     private func setArtworkQuery(_ query: OnlineArtwork.Track?) {

@@ -8,6 +8,11 @@ enum SmallDisplay {
     static let captionHeight: CGFloat = 46
     static let captionFontSize: CGFloat = 16
     static let captionHorizontalPadding: CGFloat = 8
+    static let nextCaptionColor = UIColor(white: 0.84, alpha: 1)
+
+    static func captionRows(_ caption: String) -> [String] {
+        caption.split(whereSeparator: \.isNewline).prefix(2).map(String.init)
+    }
 
     static func compose(_ image: UIImage, reservedTop: Int, fill: Bool, zoom: CGFloat = 1,
                         offset: CGSize = .zero, width: CGFloat = CGFloat(SmallDisplay.width),
@@ -42,16 +47,28 @@ enum SmallDisplay {
     }
 
     private static func drawCaption(_ caption: String, in band: CGRect, scale: CGFloat) {
+        let rows = captionRows(caption)
+        guard let current = rows.first else { return }
+        if rows.count == 1 {
+            drawCaptionRow(current, in: band, scale: scale, color: .white, wrap: true)
+        } else {
+            let (top, bottom) = band.divided(atDistance: band.height / 2, from: .minYEdge)
+            drawCaptionRow(current, in: top, scale: scale, color: .white, wrap: false)
+            drawCaptionRow(rows[1], in: bottom, scale: scale, color: nextCaptionColor, wrap: false)
+        }
+    }
+
+    private static func drawCaptionRow(_ caption: String, in band: CGRect, scale: CGFloat, color: UIColor, wrap: Bool) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
         let line = NSAttributedString(string: caption, attributes: [
             .font: UIFont.systemFont(ofSize: captionFontSize * scale, weight: .semibold),
-            .foregroundColor: UIColor.white,
+            .foregroundColor: color,
             .paragraphStyle: paragraph
         ])
-        let available = band.insetBy(dx: 0, dy: 3 * scale)
-        let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+        let available = wrap ? band.insetBy(dx: 0, dy: 3 * scale) : band
+        let options: NSStringDrawingOptions = wrap ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : []
         let measured = line.boundingRect(with: available.size, options: options, context: nil)
         let height = min(available.height, ceil(measured.height))
         let rect = CGRect(x: available.minX, y: available.midY - height / 2, width: available.width, height: height)

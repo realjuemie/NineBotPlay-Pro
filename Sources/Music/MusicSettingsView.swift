@@ -39,9 +39,9 @@ struct MusicSettingsView: View {
                         Text("经系统共享许可获取其他 App 的音频，在本机听写。受保护的音频可能无法采集，演唱听写可能有误。")
                             .font(.footnote).foregroundStyle(.secondary)
                     case .carPlay:
-                        Toggle("歌名栏显示滚动歌词", isOn: $phone.carPlayTitleIsLyric)
+                        CarPlayLyricOptions(phone: phone)
                         Text(carPlayMusicEnabled
-                             ? "可在 CarPlay 页切换车机画面和歌词。打开滚动歌词时使用歌手栏作曲名。"
+                             ? "可在 CarPlay 页切换车机画面和歌词。"
                              : "先选择此来源，再启动本机 CarPlay。已启动的会话请重连以接收歌词和封面。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
@@ -144,5 +144,18 @@ struct MusicSettingsView: View {
     private func beginImport(_ kind: ImportKind) {
         importKind = kind
         importing = true
+    }
+}
+
+struct CarPlayLyricOptions: View {
+    @ObservedObject var phone: PhoneMusicCapture
+
+    var body: some View {
+        Toggle("使用 LRCLIB 匹配歌词", isOn: $phone.usesCarPlayOnlineLyrics)
+        Toggle("歌名栏显示滚动歌词", isOn: $phone.carPlayTitleIsLyric)
+        if phone.usesCarPlayOnlineLyrics {
+            Text("联网匹配后，按播放进度显示当前句和下一句。播放器用歌名栏发送滚动歌词时，请打开「歌名栏显示滚动歌词」，App 会用歌手栏中的曲名匹配。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
     }
 }

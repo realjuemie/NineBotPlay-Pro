@@ -51,6 +51,7 @@ struct CarPlayMusicInfo {
     var artwork: UIImage?
     private(set) var artworkID: UInt8?
     private var queueIndex: UInt32?
+    private(set) var hasPlaybackPosition = false
     private var elapsed: Double = 0
     private var sampledAt: TimeInterval = 0
 
@@ -90,7 +91,7 @@ struct CarPlayMusicInfo {
         sampledAt = now
         if changedApp || changedItem || changedTrackName {
             title = ""; artist = ""; album = ""; artwork = nil; artworkID = nil
-            duration = 0; elapsed = 0
+            duration = 0; elapsed = 0; hasPlaybackPosition = false
         }
         if let nextTitle { title = nextTitle }
         if let nextArtist { artist = nextArtist }
@@ -103,7 +104,10 @@ struct CarPlayMusicInfo {
             artwork = nil
         }
         if let value = playback[0]?.first { playing = value == 1 }
-        if let value = Self.u32(playback[1]) { elapsed = Double(value) / 1_000 }
+        if let value = Self.u32(playback[1]) {
+            elapsed = Double(value) / 1_000
+            hasPlaybackPosition = true
+        }
         if title.isEmpty && artist.isEmpty { artwork = nil; artworkID = nil }
     }
 

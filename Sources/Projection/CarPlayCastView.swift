@@ -375,18 +375,21 @@ struct CarPlayCastView: View {
         }
         guard session.hasCarPlayFrame else { return "等待 CarPlay 出画后接收歌词。" }
         if case .requestFailed? = session.carPlayMusicStatus { return nil }
-        guard phoneMusic.snapshot.hasTrack else { return "请在网易云或 QQ 音乐播放歌曲，等待播放器发送曲目信息。" }
+        guard phoneMusic.snapshot.hasTrack else { return "请播放一首歌，等待播放器发送曲目信息。" }
         if !session.isRunning {
             if selectedVehicleID == nil { return "请先在「连接车机」中选择已配对的仪表。" }
             if !session.connection.canScan { return "车机连接正在处理，请稍候。" }
         }
         if session.isRunning && session.source == .music { return "正在投屏音乐主题。" }
-        if phoneMusic.snapshot.current.isEmpty { return "已收到曲名，正在等待播放器发送歌词。" }
+        if !phoneMusic.usesCarPlayOnlineLyrics && phoneMusic.snapshot.current.isEmpty {
+            return "已收到曲名，正在等待播放器发送歌词。"
+        }
         return nil
     }
 
     private var lyricsSection: some View {
         Section("音乐歌词") {
+            CarPlayLyricOptions(phone: phoneMusic)
             if !wantsCarPlayLyrics {
                 Button("启用 CarPlay 歌词", systemImage: "music.note") { phoneMusic.source = .carPlay }
             } else if session.canReconnectCarPlayForMusic {
@@ -405,6 +408,13 @@ struct CarPlayCastView: View {
             .accessibilityIdentifier("projectCarPlayLyrics")
             if let status = lyricsProjectionStatus {
                 Text(status).font(.footnote).foregroundStyle(.secondary)
+            }
+            if !phoneMusic.carPlaySyncStatus.isEmpty && (wantsCarPlayLyrics || session.showsCarPlayCaption) {
+                Text(phoneMusic.carPlaySyncStatus).font(.footnote).foregroundStyle(.secondary)
+            }
+            if wantsCarPlayLyrics {
+                if !phoneMusic.snapshot.current.isEmpty { Text(phoneMusic.snapshot.current).font(.headline) }
+                if !phoneMusic.snapshot.next.isEmpty { Text(phoneMusic.snapshot.next).foregroundStyle(.secondary) }
             }
             if wantsCarPlayLyrics, let status = session.carPlayMusicStatus {
                 Text(status.message).font(.footnote).foregroundStyle(.secondary)
@@ -454,7 +464,7 @@ struct CarPlayCastView: View {
                 if session.hasExternalCarPlaySource {
                     Text("外部画面显示源端绘制的歌词。本机 CarPlay 可在画面上叠加实时歌词。")
                         .font(.footnote).foregroundStyle(.secondary)
-                } else if session.carPlayCaption == nil {
+                } else if session.carPlayCaption == nil && !phoneMusic.usesCarPlayOnlineLyrics {
                     Text("启动本机 CarPlay 并播放支持滚动歌词的歌曲。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
