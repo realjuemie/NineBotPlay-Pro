@@ -52,20 +52,17 @@ enum NetEaseLyrics {
         let lrc: LRC?
     }
 
-    static func search(_ sample: Sample, excluding: Set<Int64>) async -> [Recording] {
-        var form = URLComponents()
-        form.queryItems = [.init(name: "s", value: sample.text), .init(name: "type", value: "1006"),
-                           .init(name: "limit", value: "10"), .init(name: "offset", value: "0")]
-        var request = URLRequest(url: URL(string: "https://music.163.com/api/search/get/web")!, timeoutInterval: 8)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
+    static func search(_ sample: Sample, hintedTitle: String, excluding: Set<Int64>) async -> [Recording] {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
-        guard let response: SearchResponse = await decode(request, session: session) else { return [] }
-        let songs = (response.result?.songs ?? []).filter { $0.id > 0 && !excluding.contains($0.id) }.prefix(8)
+        async let byLyric = searchSongs(sample.text, type: "1006", session: session)
+        async let byTitle = searchSongs(hintedTitle, type: "1", session: session)
+        let (titleResults, lyricResults) = await (byTitle, byLyric)
+        let named = titleResults.filter { key($0.name) == key(hintedTitle) }.prefix(5)
+        var seen = excluding
+        let songs = (Array(named) + lyricResults).filter { $0.id > 0 && seen.insert($0.id).inserted }.prefix(10)
         return await withTaskGroup(of: Recording?.self) { group in
             for song in songs {
                 group.addTask {
@@ -79,6 +76,19 @@ enum NetEaseLyrics {
             for await recording in group { if let recording { recordings.append(recording) } }
             return recordings
         }
+    }
+
+    private static func searchSongs(_ text: String, type: String, session: URLSession) async -> [Song] {
+        guard !text.isEmpty, let url = URL(string: "https://music.163.com/api/search/get/web") else { return [] }
+        var form = URLComponents()
+        form.queryItems = [.init(name: "s", value: text), .init(name: "type", value: type),
+                           .init(name: "limit", value: "10"), .init(name: "offset", value: "0")]
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
+        let response: SearchResponse? = await decode(request, session: session)
+        return response?.result?.songs ?? []
     }
 
     static func match(_ recordings: [Recording], samples: [Sample], title: String, album: String) -> Recording? {

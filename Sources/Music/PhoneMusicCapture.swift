@@ -374,10 +374,11 @@ struct CarPlayLyricLines: Equatable {
         guard carPlayTimeline == nil, carPlayLyricTask == nil, netEaseRecording == nil, netEaseTask == nil,
               netEaseSearches.count < 3,
               let sample = netEaseSamples.last(where: { !netEaseSearches.contains($0.key) }) else { return }
+        let hintedTitle = netEaseSearches.isEmpty ? title : ""
         netEaseSearches.insert(sample.key)
         let known = Set(netEaseCandidates.map { $0.song.id })
         netEaseTask = Task { [weak self] in
-            let candidates = await NetEaseLyrics.search(sample, excluding: known)
+            let candidates = await NetEaseLyrics.search(sample, hintedTitle: hintedTitle, excluding: known)
             guard let self, !Task.isCancelled else { return }
             self.netEaseCandidates.append(contentsOf: candidates)
             self.netEaseTask = nil
