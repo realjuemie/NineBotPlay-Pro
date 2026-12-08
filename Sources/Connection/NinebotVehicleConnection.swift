@@ -30,6 +30,9 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     @Published private(set) var debugLogs: [String] = []
     @Published private(set) var staleKeyVehicleID: UUID?
     @Published private(set) var staleKeyVehicleName: String?
+    @Published var prefersProjectionBluetooth = UserDefaults.standard.object(forKey: "projection.prefersBluetooth") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(prefersProjectionBluetooth, forKey: "projection.prefersBluetooth") }
+    }
 
     var onLog: ((String) -> Void)?
     var onNavigationConfirmed: (() -> Void)?
@@ -146,6 +149,8 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         canScan && staleKeyVehicleID != nil
     }
     var canScan: Bool { purpose == nil && pendingProjection == nil && pendingRePair == nil && peripheral == nil }
+    var hasProjectionRequest: Bool { pendingProjection != nil || (purpose == .projection && wantsSession) }
+    var isPrioritizingProjection: Bool { prefersProjectionBluetooth && hasProjectionRequest }
     var canChooseVehicle: Bool { canScan && !scanRequested }
     var isPairing: Bool { purpose == .pairing || scanRequested || pendingRePair != nil }
     var activeVehicleName: String? { attemptVehicle?.name ?? pendingRePair?.name }
@@ -206,6 +211,8 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private var pairingAckWaitRetries = 0
     private var reconnectCount = 0
     private var lastActiveProjectionLoss: TimeInterval?
+    private var activeProjectionSince: TimeInterval?
+    private var hasOpenedProjection = false
     private var pairingDeadline: UInt64 = 0
     private var disconnecting = false
     private var reconnectAfterDisconnect = false
@@ -407,6 +414,8 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         guard let vehicle = garage.selected, pendingProjection == nil else { return }
         if purpose == .projection && wantsSession { return }
         lastActiveProjectionLoss = nil
+        activeProjectionSince = nil
+        hasOpenedProjection = false
         stopScan()
         pendingProjection = vehicle
         cancelPairing()
@@ -574,7 +583,9 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
             } else if VehicleNavigationPolicy.isNavigationStartAcknowledgement(frame) {
                 if phase == .starting, authenticated, wantsSession {
                     retryTask?.cancel()
-                    reconnectCount = 0
+                    if !isPrioritizingProjection { reconnectCount = 0 }
+                    activeProjectionSince = ProcessInfo.processInfo.systemUptime
+                    hasOpenedProjection = true
                     logBLE("仪表已确认导航开启（0x71 ACK）")
                     transition(.active, CWL("仪表已确认导航开启。"))
                     onNavigationConfirmed?()
@@ -783,7 +794,13 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
                   self.wantsSession, !self.disconnecting else { return }
             guard self.outgoing.isEmpty else { self.scheduleHandshakeRetry(for: expected); return }
             guard self.retries < (expected == .starting ? 4 : 2) else {
-                if expected == .authenticating { self.authenticationFailed(CWL("车辆密钥认证超时。")) }
+                if expected == .authenticating {
+                    if self.isPrioritizingProjection && self.hasOpenedProjection {
+                        self.fail(CWL("重连时车辆未回复认证，稍后再试。"), retryable: true)
+                    } else {
+                        self.authenticationFailed(CWL("车辆密钥认证超时。"))
+                    }
+                }
                 else {
                     let timeout = expected == .starting
                         ? CWL("仪表开启导航确认超时。")
@@ -921,7 +938,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     private func shouldYieldAfterProjectionLoss() -> Bool {
-        guard purpose == .projection, phase == .active, wantsSession else { return false }
+        guard !prefersProjectionBluetooth, purpose == .projection, phase == .active, wantsSession else { return false }
         let now = ProcessInfo.processInfo.systemUptime
         let previous = lastActiveProjectionLoss
         lastActiveProjectionLoss = now
@@ -935,7 +952,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         reconnectTask?.cancel()
         reconnectTask = nil
         let shouldYield = retryable && shouldYieldAfterProjectionLoss()
-        let shouldReconnect = retryable && !shouldYield && wantsSession && reconnectCount < 5
+        let shouldReconnect = retryable && !shouldYield && wantsSession && (isPrioritizingProjection || reconnectCount < 5)
         transition(shouldReconnect ? .reconnecting : .failed, shouldYield ? Self.projectionYieldMessage : message)
         if !shouldReconnect { finishAttempt() }
         resetAttempt()
@@ -951,6 +968,12 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
             if shouldReconnect { scheduleReconnect() }
             else { startPendingProjection() }
         }
+    }
+
+    func recoverPrioritizedProjection() -> Bool {
+        guard isPrioritizingProjection, phase == .active else { return false }
+        fail(CWL("小屏心跳中断，正在恢复投屏连接。"), retryable: true)
+        return true
     }
 
     private func finishDisconnect(message: String) {
@@ -979,17 +1002,28 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
 
     private func scheduleReconnect() {
         guard wantsSession, central.state == .poweredOn, !disconnecting else { return }
-        guard reconnectCount < 5 else {
+        if let activeProjectionSince, ProcessInfo.processInfo.systemUptime - activeProjectionSince >= 30 {
+            reconnectCount = 0
+        }
+        activeProjectionSince = nil
+        guard isPrioritizingProjection || reconnectCount < 5 else {
             finishAttempt()
             transition(.failed, CWL("连续重连失败。请重新发起连接。"))
             return
         }
         reconnectTask?.cancel()
-        reconnectCount += 1
-        let delay = min(20.0, pow(2.0, Double(reconnectCount + (purpose == .projection ? 1 : 0))))
-        let message = autoPairOnPrecomm
-            ? CWL("正在重置配对会话，{1} 秒后重连（{2}/5），请先不要按 P 键…", [String(Int(delay)), String(reconnectCount)])
-            : CWL("连接中断，{1} 秒后重连（{2}/5）；不会自动重新配对。", [String(Int(delay)), String(reconnectCount)])
+        reconnectCount = min(5, reconnectCount + 1)
+        let delay: Double
+        let message: String
+        if isPrioritizingProjection {
+            delay = min(20, pow(2, Double(reconnectCount - 1)))
+            message = "投屏优先 · \(Int(delay)) 秒后重新连接已配对车辆"
+        } else {
+            delay = min(20.0, pow(2.0, Double(reconnectCount + (purpose == .projection ? 1 : 0))))
+            message = autoPairOnPrecomm
+                ? CWL("正在重置配对会话，{1} 秒后重连（{2}/5），请先不要按 P 键…", [String(Int(delay)), String(reconnectCount)])
+                : CWL("连接中断，{1} 秒后重连（{2}/5）；不会自动重新配对。", [String(Int(delay)), String(reconnectCount)])
+        }
         transition(.reconnecting, message)
         let captured = epoch
         let task = DispatchWorkItem { [weak self] in
@@ -1012,7 +1046,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
             central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
             armDeadline(seconds: 12) { connection in
                 connection.stopSavedProjectionScan()
-                connection.fail(CWL("没有找到已配对车辆，请检查车机电源和距离。"), retryable: false)
+                connection.fail(CWL("没有找到已配对车辆，请检查车机电源和距离。"), retryable: connection.isPrioritizingProjection)
             }
         }
     }
@@ -1146,7 +1180,7 @@ extension NinebotVehicleConnection: @preconcurrency CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral item: CBPeripheral, error: Error?) {
         guard isCurrent(item) else { return }
         logBLE("BLE 断开：phase=\(phase.rawValue) · disconnecting=\(disconnecting) · err=\(error?.localizedDescription ?? "无")")
-        if !disconnecting && phase == .authenticating {
+        if !disconnecting && phase == .authenticating && !isPrioritizingProjection {
             authenticationFailed(CWL("认证期间连接中断。"))
             return
         }

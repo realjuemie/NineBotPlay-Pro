@@ -38,7 +38,7 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
     var musicSnapshot = MusicSnapshot()
     var musicTheme: MusicTheme = .lyrics
     @Published private(set) var carPlayMusic: CarPlayMusicInfo?
-    @Published var showsCarPlayCaption = UserDefaults.standard.bool(forKey: "carPlay.showsCaption") {
+    @Published var showsCarPlayCaption = UserDefaults.standard.object(forKey: "carPlay.showsCaption") as? Bool ?? false {
         didSet { UserDefaults.standard.set(showsCarPlayCaption, forKey: "carPlay.showsCaption") }
     }
     @Published private var carPlayMusicMode: CarPlayMusicMode = .videoOnly
@@ -94,6 +94,7 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
     private var epoch = UUID()
     private var started = Date()
     private var channelStarted: Date?
+    private var waitingForVideoChannelSince: Date?
     private var lastHeartbeat = Date.distantPast
     private var lastReply = Date.distantPast
     private var heartbeatIndex: UInt32 = 0
@@ -458,7 +459,7 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
         guard canStartProjection else { return }
         encoder = NRMPEGEncoder(fps: Int32(frameRate.ceiling), bitRate: outputQuality.bitRate)
         guard encoder != nil else { status = "MPEG-2 编码器初始化失败"; return }
-        epoch = UUID(); started = Date(); channelStarted = nil
+        epoch = UUID(); started = Date(); channelStarted = nil; waitingForVideoChannelSince = nil
         lastTick = Date(); encoding = false; resetPicture()
         frames = 0; dropped = 0; receiverResponded = false
         framePacing = ProjectionFramePacing(at: ProcessInfo.processInfo.systemUptime, ceiling: frameRate.ceiling)
@@ -517,7 +518,7 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
         }
         lastTick = now
         if connection.phase == .failed || connection.phase == .unavailable { stop(connection.status); return }
-        if connection.phase == .idle && frames > 0 { stop(connection.status); return }
+        if connection.phase == .idle && !connection.hasProjectionRequest { stop(connection.status); return }
         guard connection.phase == .active, connection.videoChannelReady else {
             let message = connection.phase == .active ? "未发现小屏视频通道" : connection.status
             if status != message { status = message }
@@ -535,9 +536,20 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
                 pendingHeartbeats.removeAll()
                 lastHeartbeat = .distantPast
             }
-            if now.timeIntervalSince(started) > 40 { stop("连接或视频服务确认超时") }
+            if connection.phase == .active {
+                if waitingForVideoChannelSince == nil { waitingForVideoChannelSince = now }
+                if let since = waitingForVideoChannelSince, now.timeIntervalSince(since) > 40 {
+                    stop("未发现小屏视频通道，已停止投屏")
+                }
+            } else {
+                waitingForVideoChannelSince = nil
+                if now.timeIntervalSince(started) > 40 && !connection.isPrioritizingProjection {
+                    stop("连接或视频服务确认超时")
+                }
+            }
             return
         }
+        waitingForVideoChannelSince = nil
         if channelStarted == nil { channelStarted = Date() }
         if Date().timeIntervalSince(lastHeartbeat) >= 1 {
             heartbeatIndex &+= 1; pendingHeartbeats.append(heartbeatIndex)
@@ -546,7 +558,10 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
             lastHeartbeat = Date()
         }
         let deadline = receiverResponded ? lastReply : (channelStarted ?? started)
-        guard Date().timeIntervalSince(deadline) < 8 else { stop("仪表未确认小屏心跳，已停止发送；请导出诊断"); return }
+        guard Date().timeIntervalSince(deadline) < 8 else {
+            if !connection.recoverPrioritizedProjection() { stop("仪表未确认小屏心跳，已停止发送；请导出诊断") }
+            return
+        }
         guard receiverResponded else {
             if status != "等待仪表心跳确认" { status = "等待仪表心跳确认" }
             return

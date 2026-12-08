@@ -96,7 +96,10 @@ struct ConnectionView: View {
                 }
             }
             Text(session.status).font(.footnote).foregroundStyle(.secondary)
-            Text("使用官方九号出行操作车辆前，可先停止投屏释放蓝牙。回到此页可一键用原配对恢复。")
+            Toggle("蓝牙投屏优先", isOn: $connection.prefersProjectionBluetooth)
+            Text(connection.prefersProjectionBluetooth
+                 ? "投屏断线后会尝试恢复。停止投屏即可让出蓝牙。"
+                 : "短时间反复断开时，App 会结束投屏并释放蓝牙。")
                 .font(.footnote).foregroundStyle(.secondary)
             if session.isRunning {
                 DisclosureGroup("传输详情") {
