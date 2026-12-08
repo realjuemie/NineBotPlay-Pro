@@ -1,4 +1,4 @@
-# NineBotPlay Pro 0.6.13 · 实验版
+# NineBotPlay Pro 0.6.14 · 实验版
 
 目标：九号 MZ MIX 2024 / 2.4 英寸仪表 1.5.6。原生 SwiftUI。用户已在该车型上确认配对和出画。新增路径仍需分别实车复测。
 
@@ -44,7 +44,7 @@
 - **切换应用** · 系统允许时，本机 CarPlay 在短暂切后台期间继续接收。若会话中断，回到 App 后会在同一个 Wi-Fi 地址上尝试恢复，并恢复之前的投屏内容。持续在后台运行依赖 iOS 的调度。
 
 - **CarPlay 歌词（实验）** · 「歌名栏显示滚动歌词」打开时，将播放器发送的歌手字段作为曲名，将动态变化的歌名字段作为歌词。关闭该选项可查看普通曲目信息。具备文件传输能力的会话会尝试接收播放器提供的封面。封面和网易云、QQ 音乐的字段更新需真机验证。
-- **LRCLIB 同步歌词** · 在 CarPlay 页「音乐歌词」中开启「使用 LRCLIB 匹配歌词」。匹配后按本机 CarPlay 提供的播放进度显示当前句和下一句，支持音乐主题和画面下方的字幕。打开「歌名栏显示滚动歌词」的播放器可能只提供曲名、专辑与时长；同名歌曲无法确认时，继续显示播放器送来的滚动歌词。[LRCLIB 接口](https://lrclib.net/docs)
+- **自动匹配同步歌词** · 在 CarPlay 页「音乐歌词」中开启「自动匹配同步歌词」。App 先用曲目信息查询 LRCLIB，总时长缺失时会核对曲名、歌手或专辑。开启「歌名栏显示滚动歌词」时，若 LRCLIB 匹配不到，App 使用滚动歌词片段向网易云查询并核对候选版本。匹配后按本机 CarPlay 的播放进度显示当前句和下一句。候选仍有歧义时继续显示播放器发送的歌词。[LRCLIB 接口](https://lrclib.net/docs) · [网易云歌词搜索参考](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced/blob/main/interface.d.ts)
 - **系统音频听写（iOS 27，实验）** · 选择「系统音频听写」并启动，在系统弹窗允许全屏共享后，在播放器播放并返回本 App 查看听写预览。音频仅在本机处理，不保存屏幕或音频。受保护的音频可能无法获取，结果是语音模型对演唱内容的估计，可能和原歌词不同。在模拟器和 LiveContainer 中的系统共享能力仍受环境限制。[Apple ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-on-ios) · [Apple 本机听写](https://developer.apple.com/documentation/speech/dictationtranscriber)
 - **Apple Music** · 选择此来源并完成一次媒体资料授权，随后直接在音乐 App 播放。仪表跟随曲名、歌手、可用的封面和进度。歌曲资料提供的歌词可以显示；只有带时间戳的 LRC 才随进度滚动。参考 [Apple 的系统音乐播放器文档](https://developer.apple.com/documentation/mediaplayer/mpmusicplayercontroller/systemmusicplayer)。
 - **本地音频** · 可选本地音频和封面，也可为歌曲导入 LRC。
@@ -65,7 +65,7 @@ iPhone 仍需要加入一个 Wi-Fi 局域网来启动本机 CarPlay。Wi-Fi 可�
 查阅了 [Apple 的无线 CarPlay 连接说明](https://support.apple.com/en-euro/guide/iphone/iph6860e6b53/27/ios/27)、[CarWithin 的同机热点实验](https://github.com/xmz28/CarWithin/pull/57) 和 [OpenXPlay 的直连与中继方案](https://openxplay.org/en/how-it-works)。现有资料没有证实同一台 iPhone 在关闭 Wi-Fi、无外部设备时能仅凭蜂窝数据稳定启动 CarPlay。OpenXPlay 的直连需要车机支持相应的 Wi-Fi 方案，中继则使用另一台设备。
 
 ## LiveContainer 安装
-导入 dist/NineBotPlay-Pro-0.6.13-resign.ipa，允许容器完成应用重签名。包内自带 ad-hoc 签名用于结构校验，不是 Apple 安装证书。
+导入 dist/NineBotPlay-Pro-0.6.14-resign.ipa，允许容器完成应用重签名。包内自带 ad-hoc 签名用于结构校验，不是 Apple 安装证书。
 
 若显示“数据文件夹未创建”：长按应用 → 设置 → 容器 → 创建数据文件夹 → 输入名称 → 设置为默认容器 → 再启动。这一步由 LiveContainer 管理，无法靠 App 在启动前自行创建。不要直接删除其他已有容器数据。
 

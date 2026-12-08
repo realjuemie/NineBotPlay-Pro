@@ -40,19 +40,25 @@ enum OnlineLyrics {
     }
 
     static func fetchCarPlay(_ track: Track) async -> LyricTimeline? {
-        guard !track.title.isEmpty, (1...3600).contains(track.duration) else { return nil }
-        if !track.artist.isEmpty { return await fetch(track)?.timeline }
-        // When the player puts the song name in the artist field, the actual artist is unavailable.
-        guard let results: [Result] = await request("/api/search", query: [.init(name: "track_name", value: track.title)]) else {
+        guard !track.title.isEmpty else { return nil }
+        if track.duration > 0, !track.artist.isEmpty { return await fetch(track)?.timeline }
+        if track.duration == 0, track.artist.isEmpty, track.album.isEmpty { return nil }
+        var query = [URLQueryItem(name: "track_name", value: track.title)]
+        if !track.artist.isEmpty { query.append(.init(name: "artist_name", value: track.artist)) }
+        if !track.album.isEmpty { query.append(.init(name: "album_name", value: track.album)) }
+        guard let results: [Result] = await request("/api/search", query: query) else {
             return nil
         }
         let candidates = results.filter { matches($0, track) }
         guard let first = candidates.first, !first.artistName.isEmpty,
               candidates.allSatisfy({ matches($0.artistName, first.artistName) }) else { return nil }
         let ranked = candidates.sorted { abs($0.duration - Double(track.duration)) < abs($1.duration - Double(track.duration)) }
-        return ranked.lazy.filter { !$0.instrumental }.compactMap { result in
+        let timelines = ranked.filter { !$0.instrumental }.compactMap { result in
             result.syncedLyrics.flatMap { try? LyricTimeline.validated($0) }
-        }.first
+        }
+        guard let firstTimeline = timelines.first else { return nil }
+        if track.duration == 0 && !timelines.allSatisfy({ $0 == firstTimeline }) { return nil }
+        return firstTimeline
     }
 
     private static func request<Response: Decodable>(_ path: String, query: [URLQueryItem]) async -> Response? {
@@ -78,7 +84,7 @@ enum OnlineLyrics {
     private static func matches(_ result: Result, _ track: Track) -> Bool {
         matches(result.trackName, track.title) && (track.artist.isEmpty || matches(result.artistName, track.artist)) &&
             (track.album.isEmpty || matches(result.albumName ?? "", track.album)) &&
-            abs(result.duration - Double(track.duration)) <= 2
+            (track.duration == 0 || abs(result.duration - Double(track.duration)) <= 2)
     }
 
     private static func matches(_ a: String, _ b: String) -> Bool {

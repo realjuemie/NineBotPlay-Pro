@@ -151,10 +151,10 @@ struct CarPlayLyricOptions: View {
     @ObservedObject var phone: PhoneMusicCapture
 
     var body: some View {
-        Toggle("使用 LRCLIB 匹配歌词", isOn: $phone.usesCarPlayOnlineLyrics)
+        Toggle("自动匹配同步歌词", isOn: $phone.usesCarPlayOnlineLyrics)
         Toggle("歌名栏显示滚动歌词", isOn: $phone.carPlayTitleIsLyric)
         if phone.usesCarPlayOnlineLyrics {
-            Text("联网匹配后，按播放进度显示当前句和下一句。播放器用歌名栏发送滚动歌词时，请打开「歌名栏显示滚动歌词」，App 会用歌手栏中的曲名匹配。")
+            Text("先用曲目信息查询 LRCLIB。打开「歌名栏显示滚动歌词」时，也可用歌词片段在网易云查找歌曲，按播放进度显示当前句和下一句。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }

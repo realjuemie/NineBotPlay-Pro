@@ -50,13 +50,14 @@ struct CarPlayMusicInfo {
     var playing = false
     var artwork: UIImage?
     private(set) var artworkID: UInt8?
+    private(set) var trackRevision = 0
     private var queueIndex: UInt32?
     private(set) var hasPlaybackPosition = false
     private var elapsed: Double = 0
     private var sampledAt: TimeInterval = 0
 
     var rollingLyric: String? {
-        guard !title.isEmpty, !artist.isEmpty, title != artist else { return nil }
+        guard !title.isEmpty, title != artist else { return nil }
         return title
     }
 
@@ -90,6 +91,7 @@ struct CarPlayMusicInfo {
         elapsed = position(at: now)
         sampledAt = now
         if changedApp || changedItem || changedTrackName {
+            trackRevision &+= 1
             title = ""; artist = ""; album = ""; artwork = nil; artworkID = nil
             duration = 0; elapsed = 0; hasPlaybackPosition = false
         }
