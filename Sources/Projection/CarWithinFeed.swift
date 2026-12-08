@@ -136,14 +136,11 @@ final class CarWithinFeed: NSObject, URLSessionDataDelegate, @unchecked Sendable
                 withUnsafeBytes(of: UInt64(0)) { packet.append(contentsOf: $0) }
                 let clock = DispatchTime.now().uptimeNanoseconds / 1_000
                 withUnsafeBytes(of: clock.littleEndian) { packet.append(contentsOf: $0) }
-                packet.append(down ? 1 : 0)
-                if down {
-                    packet.append(contentsOf: [0, 1])
-                    let horizontal = UInt16((x * Double(UInt16.max)).rounded())
-                    let vertical = UInt16((y * Double(UInt16.max)).rounded())
-                    withUnsafeBytes(of: horizontal.littleEndian) { packet.append(contentsOf: $0) }
-                    withUnsafeBytes(of: vertical.littleEndian) { packet.append(contentsOf: $0) }
-                }
+                packet.append(contentsOf: [1, 0, down ? 1 : 0])
+                let horizontal = UInt16((x * Double(UInt16.max)).rounded())
+                let vertical = UInt16((y * Double(UInt16.max)).rounded())
+                withUnsafeBytes(of: horizontal.littleEndian) { packet.append(contentsOf: $0) }
+                withUnsafeBytes(of: vertical.littleEndian) { packet.append(contentsOf: $0) }
                 self.touchSequence &+= 1
                 socket.send(.data(packet)) { _ in }
             }
