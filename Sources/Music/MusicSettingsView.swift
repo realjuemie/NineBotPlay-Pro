@@ -6,7 +6,7 @@ struct MusicSettingsView: View {
     @ObservedObject var music: MusicLibrary
     @ObservedObject var phone: PhoneMusicCapture
     @ObservedObject var systemAudio: SystemAudioLyrics
-    let carPlayMusicEnabled: Bool
+    @ObservedObject var session: ProjectionSession
     @AppStorage("music.systemAudioLanguage") private var systemAudioLanguage = "zh-CN"
     @Environment(\.dismiss) private var dismiss
     private enum ImportKind { case audio, lyrics }
@@ -39,11 +39,7 @@ struct MusicSettingsView: View {
                         Text("经系统共享许可获取其他 App 的音频，在本机听写。受保护的音频可能无法采集，演唱听写可能有误。")
                             .font(.footnote).foregroundStyle(.secondary)
                     case .carPlay:
-                        CarPlayLyricOptions(phone: phone)
-                        Text(carPlayMusicEnabled
-                             ? "可在 CarPlay 页切换车机画面和歌词。"
-                             : "先选择此来源，再启动本机 CarPlay。已启动的会话请重连以接收歌词和封面。")
-                            .font(.footnote).foregroundStyle(.secondary)
+                        Text("用本机 CarPlay 提供的曲目信息、歌词和封面。")
                     }
                     if phone.source == .appleMusic {
                         Toggle("联网匹配歌词与封面", isOn: $phone.usesOnlineLyrics)
@@ -51,6 +47,7 @@ struct MusicSettingsView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                CarPlayMusicSettings(phone: phone, session: session, connection: session.connection)
                 if phone.source == .systemAudio {
                     systemAudioSection
                 } else {
@@ -147,15 +144,126 @@ struct MusicSettingsView: View {
     }
 }
 
-struct CarPlayLyricOptions: View {
+private struct CarPlayMusicSettings: View {
     @ObservedObject var phone: PhoneMusicCapture
+    @ObservedObject var session: ProjectionSession
+    @ObservedObject var connection: NinebotVehicleConnection
+    @State private var coverPhoto: PhotosPickerItem?
 
-    var body: some View {
-        Toggle("自动匹配同步歌词", isOn: $phone.usesCarPlayOnlineLyrics)
-        Toggle("歌名栏显示滚动歌词", isOn: $phone.carPlayTitleIsLyric)
-        if phone.usesCarPlayOnlineLyrics {
-            Text("根据 CarPlay 提供的曲目信息自动联网查找同步歌词。匹配成功后按播放进度显示当前句和下一句。滚动歌词模式下，未匹配时显示 CarPlay 发送的单行歌词。")
+    private var usesCarPlay: Bool { phone.source == .carPlay }
+    private var isWatchingLyrics: Bool { usesCarPlay || session.showsCarPlayCaption }
+    private var mayProject: Bool {
+        usesCarPlay && session.isLocalCarPlayRunning && session.carPlayMusicEnabled &&
+        session.hasCarPlayFrame && phone.snapshot.hasTrack &&
+        (session.isRunning ? session.source != .music : connection.garage.selectedID != nil && connection.canScan)
+    }
+
+    private var offsetLabel: String {
+        let offset = phone.carPlayLyricOffsetMs
+        guard offset != 0 else { return "0 秒" }
+        let seconds = (Double(abs(offset)) / 1000).formatted(.number.precision(.fractionLength(0...2)))
+        return "\(offset > 0 ? "延后" : "提前") \(seconds) 秒"
+    }
+
+    @ViewBuilder var body: some View {
+        Section("CarPlay 歌词") {
+            Toggle("画面下方显示实时歌词", isOn: $session.showsCarPlayCaption)
+            Toggle("自动匹配同步歌词", isOn: $phone.usesCarPlayOnlineLyrics)
+            Toggle("歌名栏显示滚动歌词", isOn: $phone.carPlayTitleIsLyric)
+            if phone.usesCarPlayOnlineLyrics {
+                Text("根据曲名和歌手查找同步歌词，未匹配时可显示 CarPlay 发来的滚动歌词。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Stepper(value: $phone.carPlayLyricOffsetMs, in: -5000...5000, step: 250) {
+                LabeledContent("歌词时间补偿", value: offsetLabel)
+            }
+            .accessibilityIdentifier("carPlayLyricOffset")
+            if phone.carPlayLyricOffsetMs != 0 {
+                Button("恢复歌词时间补偿为零") { phone.carPlayLyricOffsetMs = 0 }
+            }
+            Text("车机歌词比声音慢，就调「提前」；歌词先于声音，就调「延后」。播放器推来的单行歌词没有下一句时间，只能延后。")
                 .font(.footnote).foregroundStyle(.secondary)
+            if session.hasExternalCarPlaySource && session.showsCarPlayCaption {
+                Text("外部 CarPlay 画面里的歌词由外部源绘制，不受这项补偿影响。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if isWatchingLyrics && session.canReconnectCarPlayForMusic {
+                Button("重连以接收歌词", systemImage: "arrow.clockwise") {
+                    session.reconnectLocalCarPlayForMusic(preferArtwork: usesCarPlay)
+                }
+            }
+            if usesCarPlay {
+                Button("投屏音乐歌词", systemImage: "quote.bubble") {
+                    session.musicSnapshot = phone.carPlayProjectionSnapshot
+                    session.source = .music
+                    if !session.isRunning { session.start() }
+                }
+                .disabled(!mayProject)
+                .accessibilityIdentifier("projectCarPlayLyrics")
+            }
+            if isWatchingLyrics, let guidance {
+                Text(guidance).font(.footnote).foregroundStyle(.secondary)
+            }
+            if isWatchingLyrics && !phone.carPlaySyncStatus.isEmpty
+                && (!usesCarPlay || phone.carPlaySyncStatus != phone.lyricsStatus) {
+                Text(phone.carPlaySyncStatus).font(.footnote).foregroundStyle(.secondary)
+            }
+            if isWatchingLyrics, let status = session.carPlayMusicStatus {
+                Text(status.message).font(.footnote).foregroundStyle(.secondary)
+            }
+            if isWatchingLyrics, let failure = session.carPlayMusicFailures.last {
+                Text(failure).font(.footnote).foregroundStyle(.secondary)
+            }
+            if isWatchingLyrics, !session.carPlayMusicDiagnostics.isEmpty {
+                ShareLink(item: session.carPlayMusicDiagnostics) {
+                    Label("分享歌词诊断", systemImage: "square.and.arrow.up")
+                }
+            }
         }
+
+        if usesCarPlay {
+            Section("CarPlay 封面") {
+                Toggle("联网补封面", isOn: $phone.usesOnlineArtwork)
+                if phone.usesOnlineArtwork {
+                    Text("优先使用匹配到的网易云曲目封面，缺少时查询 MusicBrainz 和 Cover Art Archive。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if !phone.carPlayCoverStatus.isEmpty {
+                    LabeledContent {
+                        if let image = phone.snapshot.cover {
+                            Image(uiImage: image).resizable().scaledToFill()
+                                .frame(width: 40, height: 40).clipShape(.rect(cornerRadius: 5))
+                        }
+                    } label: {
+                        Text(phone.carPlayCoverStatus).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if phone.carPlayCoverTrack != nil && phone.snapshot.cover == nil {
+                    PhotosPicker(selection: $coverPhoto, matching: .images) {
+                        Label("从相册补当前曲目封面", systemImage: "photo")
+                    }
+                }
+            }
+            .task(id: coverPhoto) {
+                guard let item = coverPhoto, let track = phone.carPlayCoverTrack else { return }
+                let data = try? await item.loadTransferable(type: Data.self)
+                guard !Task.isCancelled else { return }
+                phone.setCarPlayCover(data, for: track)
+                coverPhoto = nil
+            }
+        }
+    }
+
+    private var guidance: String? {
+        guard !session.hasExternalCarPlaySource else { return nil }
+        guard session.isLocalCarPlayRunning else { return "请到 CarPlay 页启动本机 CarPlay。" }
+        guard session.carPlayMusicEnabled else { return "请重连本机 CarPlay，以接收歌词和封面。" }
+        guard session.hasCarPlayFrame else { return "等待 CarPlay 出画后接收歌词。" }
+        guard usesCarPlay else { return nil }
+        guard phone.snapshot.hasTrack else { return "请播放一首歌，等待 CarPlay 发来曲目信息。" }
+        if session.isRunning && session.source == .music { return "正在投屏音乐歌词。" }
+        if !session.isRunning && connection.garage.selectedID == nil { return "请先在「连接车机」中选择已配对的仪表。" }
+        if !session.isRunning && !connection.canScan { return "车机连接正在处理，请稍候。" }
+        return nil
     }
 }

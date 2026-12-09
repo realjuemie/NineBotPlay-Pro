@@ -37,7 +37,18 @@ struct CarPlayLyricLines: Equatable {
     @Published private(set) var lyricsImportError = ""
     @Published private(set) var carPlayCoverStatus = ""
     @Published private(set) var carPlaySyncStatus = ""
-    @Published private(set) var carPlaySyncedLyrics: CarPlayLyricLines?
+    @Published private(set) var carPlayProjectionLyrics: CarPlayLyricLines?
+    @Published private(set) var carPlayProjectionSnapshot = MusicSnapshot()
+    @Published var carPlayLyricOffsetMs: Int {
+        didSet {
+            let clamped = CarPlayLyricTiming.clamped(carPlayLyricOffsetMs)
+            if carPlayLyricOffsetMs != clamped { carPlayLyricOffsetMs = clamped }
+            defaults.set(clamped, forKey: "music.carPlayLyricOffsetMs")
+            refresh()
+        }
+    }
+    private var carPlaySyncedLyrics: CarPlayLyricLines?
+    private var rollingHistory = CarPlayRollingLyricHistory()
     @Published private(set) var authorization: MPMediaLibraryAuthorizationStatus = .notDetermined
     @Published var carPlayTitleIsLyric: Bool {
         didSet {
@@ -100,6 +111,7 @@ struct CarPlayLyricLines: Equatable {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        carPlayLyricOffsetMs = CarPlayLyricTiming.clamped(defaults.integer(forKey: "music.carPlayLyricOffsetMs"))
         usesOnlineLyrics = defaults.object(forKey: "music.onlineLyrics") as? Bool ?? true
         usesOnlineArtwork = defaults.bool(forKey: "music.onlineArtwork")
         usesCarPlayOnlineLyrics = defaults.bool(forKey: "music.carPlayOnlineLyrics")
@@ -129,8 +141,27 @@ struct CarPlayLyricLines: Equatable {
     }
 
     func receiveCarPlayMusic(_ state: CarPlayMusicInfo?) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let previous = carPlayTrack
+        if let state {
+            if let previous {
+                let seek = state.hasPlaybackPosition && previous.hasPlaybackPosition
+                    && abs(state.position(at: now) - previous.position(at: now)) > 1
+                if seek || state.trackRevision != previous.trackRevision
+                    || state.hasPlaybackPosition != previous.hasPlaybackPosition {
+                    rollingHistory.reset()
+                }
+            }
+            rollingHistory.append(state.rollingLyric ?? "", at: rollingClock(for: state, now: now))
+        } else {
+            rollingHistory.reset()
+        }
         carPlayTrack = state
         if source == .carPlay || observesCarPlayCaption { refresh() }
+    }
+
+    private func rollingClock(for info: CarPlayMusicInfo, now: TimeInterval) -> TimeInterval {
+        info.hasPlaybackPosition ? info.position(at: now) : now
     }
 
     func observeCarPlayCaption(_ enabled: Bool) {
@@ -187,7 +218,7 @@ struct CarPlayLyricLines: Equatable {
 
     private func refresh() {
         let observingAppleMusic = selected && source == .appleMusic
-        let observingCarPlay = carPlayTrack != nil && (source == .carPlay || (observesCarPlayCaption && usesCarPlayOnlineLyrics))
+        let observingCarPlay = carPlayTrack != nil && (source == .carPlay || (observesCarPlayCaption && (usesCarPlayOnlineLyrics || (carPlayTitleIsLyric && carPlayLyricOffsetMs > 0))))
         let observing = observingAppleMusic || observingCarPlay
         if observing && timer == nil {
             let newTimer = Timer(timeInterval: 0.20, repeats: true) { [weak self] _ in
@@ -265,6 +296,7 @@ struct CarPlayLyricLines: Equatable {
             manualArtwork = nil
             if !carPlayCoverStatus.isEmpty { carPlayCoverStatus = "" }
             publish(MusicSnapshot())
+            publishCarPlayProjection(MusicSnapshot())
             if !lyricsStatus.isEmpty { lyricsStatus = "" }
             return
         }
@@ -305,13 +337,16 @@ struct CarPlayLyricLines: Equatable {
         let trackID = qishui.map {
             ["carPlay-qishui", String(info.trackRevision), $0.title, $0.artist].joined(separator: "\u{1f}")
         } ?? "carPlay-" + displayedTitle
-        let snapshot = MusicSnapshot(title: displayedTitle, artist: resolvedArtist, cover: cover,
+        var snapshot = MusicSnapshot(title: displayedTitle, artist: resolvedArtist, cover: cover,
                                      origin: info.album.isEmpty ? info.app : info.album,
                                      externalID: trackID,
                                      current: carPlaySyncedLyrics?.current ?? line, next: carPlaySyncedLyrics?.next ?? "",
                                      second: seconds(info.position(at: ProcessInfo.processInfo.systemUptime)),
                                      duration: seconds(duration), playing: info.playing)
         publish(snapshot)
+        snapshot.current = carPlayProjectionLyrics?.current ?? ""
+        snapshot.next = carPlayProjectionLyrics?.next ?? ""
+        publishCarPlayProjection(snapshot)
         let status = usesCarPlayOnlineLyrics ? carPlaySyncStatus : (line.isEmpty ? "已接收 CarPlay 曲目信息" : "正在接收滚动歌词")
         if lyricsStatus != status { lyricsStatus = status }
     }
@@ -319,8 +354,10 @@ struct CarPlayLyricLines: Equatable {
     private func refreshCarPlayLyrics() {
         var lines: CarPlayLyricLines?
         var status = ""
+        var projectedLines: CarPlayLyricLines?
         defer {
-            if carPlaySyncedLyrics != lines { carPlaySyncedLyrics = lines }
+            carPlaySyncedLyrics = lines
+            if carPlayProjectionLyrics != projectedLines { carPlayProjectionLyrics = projectedLines }
             if carPlaySyncStatus != status { carPlaySyncStatus = status }
         }
         let wantsLyrics = usesCarPlayOnlineLyrics && (source == .carPlay || observesCarPlayCaption)
@@ -329,6 +366,15 @@ struct CarPlayLyricLines: Equatable {
             carPlayTrackRevision = nil
             if wantsLyrics { status = "等待本机 CarPlay 提供曲目信息" }
             return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if carPlayTitleIsLyric {
+            let clock = rollingClock(for: info, now: now)
+            rollingHistory.prune(at: clock)
+            let line = carPlayLyricOffsetMs > 0
+                ? rollingHistory.line(at: clock, offset: carPlayLyricOffsetMs)
+                : (info.rollingLyric ?? "")
+            projectedLines = CarPlayLyricLines(current: line, next: "")
         }
         let hasManualCover = manualArtwork.map { $0.track == carPlayCoverTrack } ?? false
         let wantsCover = usesOnlineArtwork && source == .carPlay && info.artwork == nil && !hasManualCover
@@ -363,9 +409,12 @@ struct CarPlayLyricLines: Equatable {
             return
         }
         guard info.hasPlaybackPosition else { status = "已匹配同步歌词，等待播放进度"; return }
-        let position = info.position(at: ProcessInfo.processInfo.systemUptime)
+        let position = info.position(at: now)
         let lyrics = timeline.lyrics(at: position, paginateCurrent: false)
         lines = CarPlayLyricLines(current: lyrics.current, next: lyrics.next)
+        let adjustedTime = CarPlayLyricTiming.queryTime(position, offset: carPlayLyricOffsetMs)
+        let adjusted = timeline.lyrics(at: adjustedTime, paginateCurrent: false)
+        projectedLines = CarPlayLyricLines(current: adjusted.current, next: adjusted.next)
         status = "已匹配同步歌词"
     }
 
@@ -431,6 +480,12 @@ struct CarPlayLyricLines: Equatable {
                 self.artworkTask = nil
                 self.refresh()
             }
+        }
+    }
+
+    private func publishCarPlayProjection(_ next: MusicSnapshot) {
+        if next.renderKey != carPlayProjectionSnapshot.renderKey || next.cover !== carPlayProjectionSnapshot.cover {
+            carPlayProjectionSnapshot = next
         }
     }
 

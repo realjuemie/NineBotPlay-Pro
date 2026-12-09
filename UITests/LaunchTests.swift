@@ -85,6 +85,24 @@ final class LaunchTests: XCTestCase {
         XCTAssertNotEqual(preview.frame.midY, before, accuracy: 30)
     }
 
+    func testCarPlayLyricsShortcutOpensSingleMusicSettings() {
+        let app = XCUIApplication()
+        app.launch()
+        let tab = dockButton(in: app, title: "CarPlay", fallback: "carPlayDock")
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(app.navigationBars["CarPlay"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches["自动匹配同步歌词"].exists)
+        let settings = app.buttons["openHomeMusicSettings"]
+        for _ in 0..<5 { if settings.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(settings.isHittable)
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["音乐投屏"].waitForExistence(timeout: 5))
+        let timing = app.descendants(matching: .any)["carPlayLyricOffset"].firstMatch
+        for _ in 0..<5 { if timing.exists { break }; app.swipeUp() }
+        XCTAssertTrue(timing.exists)
+    }
+
     private func dockButton(in app: XCUIApplication, title: String, fallback: String) -> XCUIElement {
         let system = app.tabBars.buttons[title].firstMatch
         return system.exists ? system : app.buttons[fallback]

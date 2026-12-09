@@ -1,7 +1,7 @@
 name: Build IPA
 on:
   push:
-    branches: [test/dashboard-contrast]
+    branches: [test/music-settings-lyric-timing]
   workflow_dispatch:
     inputs:
       run_simulator_tests:
@@ -41,7 +41,7 @@ jobs:
       - name: Upload device IPA and corresponding source
         uses: actions/upload-artifact@v4
         with:
-          name: NineBotPlay-Pro-Contrast-ipa
+          name: NineBotPlay-Pro-LyricTiming-ipa
           path: |
             dist/*.ipa
             dist/*.sha256
@@ -68,30 +68,4 @@ jobs:
             dist/themes/*.png
             dist/*.txt
             dist/Tests.xcresult
-          if-no-files-found: error
-
-  dashboard-previews:
-    if: ${{ github.event_name == 'push' && github.ref_name == 'test/dashboard-contrast' }}
-    runs-on: xcode-27
-    timeout-minutes: 26
-    steps:
-      - uses: actions/checkout@v4
-      - run: brew install xcodegen
-      - uses: actions/cache@v4
-        with:
-          path: |
-            vendor/ffmpeg-iphoneos
-            vendor/ffmpeg-iphonesimulator
-          key: ffmpeg-7.1.1-arm64-ios17-v2-codecs
-      - run: FFMPEG_SIMULATOR=true bash scripts/build-ffmpeg.sh
-      - run: |
-          rustup toolchain install 1.100.1 --profile minimal
-          export RUSTUP_TOOLCHAIN=1.100.1
-          bash scripts/build-lyrics-native.sh iphonesimulator
-      - name: Render dashboard at instrument aspect ratio
-        run: bash scripts/preview-dashboard-themes.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: NineBotPlay-Pro-dashboard-previews
-          path: dist/dashboard-previews/*.png
           if-no-files-found: error

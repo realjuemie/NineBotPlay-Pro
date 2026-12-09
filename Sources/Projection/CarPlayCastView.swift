@@ -8,6 +8,7 @@ struct CarPlayCastView: View {
     @ObservedObject var session: ProjectionSession
     @ObservedObject var phoneMusic: PhoneMusicCapture
     let openConnection: () -> Void
+    let openMusicSettings: () -> Void
     @AppStorage("carPlay.ssid") private var ssid = ""
     @AppStorage("carPlay.openWiFi") private var openWiFi = false
     @AppStorage("carPlay.wifiChannel") private var channel = 36
@@ -24,7 +25,6 @@ struct CarPlayCastView: View {
     @State private var showingDeletePreset = false
     @State private var presetError: String?
     @State private var vehiclePhoto: PhotosPickerItem?
-    @State private var coverPhoto: PhotosPickerItem?
     @State private var vehiclePhotoError = ""
     @State private var password = ""
     @State private var importStatus = "尚未导入"
@@ -100,7 +100,10 @@ struct CarPlayCastView: View {
             previewSection
             vehicleIconSection
 
-            lyricsSection
+            Section {
+                Button("音乐与歌词设置", systemImage: "music.note", action: openMusicSettings)
+                    .accessibilityIdentifier("openHomeMusicSettings")
+            }
             wifiSection.disabled(session.isLocalCarPlayRunning)
 
             Section("配件认证") {
@@ -187,13 +190,6 @@ struct CarPlayCastView: View {
                 vehiclePhotoError = "无法读取这张图片"
             }
             self.vehiclePhoto = nil
-        }
-        .task(id: coverPhoto) {
-            guard let item = coverPhoto, let track = phoneMusic.carPlayCoverTrack else { return }
-            let data = try? await item.loadTransferable(type: Data.self)
-            guard !Task.isCancelled else { return }
-            phoneMusic.setCarPlayCover(data, for: track)
-            coverPhoto = nil
         }
         .sheet(isPresented: $importing, onDismiss: {
             if identityImportNotice == nil {
@@ -399,109 +395,8 @@ struct CarPlayCastView: View {
         return { x, y, down in session.sendCarPlayTouch(x: x, y: y, down: down) }
     }
 
-    private var lyricsProjectionStatus: String? {
-        guard wantsCarPlayLyrics else { return nil }
-        guard session.isLocalCarPlayRunning else { return "请启动本机 CarPlay 以接收歌词。" }
-        guard session.carPlayMusicEnabled else {
-            if session.carPlayMusicFailures.isEmpty { return "请重新连接以启用歌词。" }
-            return session.hasCarPlayFrame ? "歌词会话启动失败，已切到纯画面。" : "歌词会话启动失败，正在尝试纯画面。"
-        }
-        guard session.hasCarPlayFrame else { return "等待 CarPlay 出画后接收歌词。" }
-        if case .requestFailed? = session.carPlayMusicStatus { return nil }
-        guard phoneMusic.snapshot.hasTrack else { return "请播放一首歌，等待播放器发送曲目信息。" }
-        if !session.isRunning {
-            if selectedVehicleID == nil { return "请先在「连接车机」中选择已配对的仪表。" }
-            if !session.connection.canScan { return "车机连接正在处理，请稍候。" }
-        }
-        if session.isRunning && session.source == .music { return "正在投屏音乐主题。" }
-        if !phoneMusic.usesCarPlayOnlineLyrics && phoneMusic.snapshot.current.isEmpty {
-            return "已收到曲名，正在等待播放器发送歌词。"
-        }
-        return nil
-    }
-
-    private var lyricsSection: some View {
-        Section("音乐歌词") {
-            CarPlayLyricOptions(phone: phoneMusic)
-            if !wantsCarPlayLyrics {
-                Button("启用 CarPlay 歌词", systemImage: "music.note") { phoneMusic.source = .carPlay }
-            } else if session.canReconnectCarPlayForMusic {
-                Button("重新连接以接收歌词", systemImage: "arrow.clockwise") {
-                    session.reconnectLocalCarPlayForMusic()
-                }
-            }
-            Button("投屏音乐歌词", systemImage: "quote.bubble") {
-                session.musicSnapshot = phoneMusic.snapshot
-                session.source = .music
-                if !session.isRunning { session.start() }
-            }
-            .disabled(!wantsCarPlayLyrics || !session.isLocalCarPlayRunning || !session.carPlayMusicEnabled ||
-                      !session.hasCarPlayFrame || !phoneMusic.snapshot.hasTrack ||
-                      (session.isRunning ? session.source == .music : selectedVehicleID == nil || !session.connection.canScan))
-            .accessibilityIdentifier("projectCarPlayLyrics")
-            if let status = lyricsProjectionStatus {
-                Text(status).font(.footnote).foregroundStyle(.secondary)
-            }
-            if !phoneMusic.carPlaySyncStatus.isEmpty && (wantsCarPlayLyrics || session.showsCarPlayCaption) {
-                Text(phoneMusic.carPlaySyncStatus).font(.footnote).foregroundStyle(.secondary)
-            }
-            if wantsCarPlayLyrics {
-                if !phoneMusic.snapshot.current.isEmpty { Text(phoneMusic.snapshot.current).font(.headline) }
-                if !phoneMusic.snapshot.next.isEmpty { Text(phoneMusic.snapshot.next).foregroundStyle(.secondary) }
-            }
-            if wantsCarPlayLyrics, let status = session.carPlayMusicStatus {
-                Text(status.message).font(.footnote).foregroundStyle(.secondary)
-            }
-            if wantsCarPlayLyrics, let failure = session.carPlayMusicFailures.last {
-                Text(failure).font(.footnote).foregroundStyle(.secondary)
-            }
-            if wantsCarPlayLyrics, !session.carPlayMusicDiagnostics.isEmpty {
-                ShareLink(item: session.carPlayMusicDiagnostics) {
-                    Label("分享歌词诊断", systemImage: "square.and.arrow.up")
-                }
-            }
-            if wantsCarPlayLyrics {
-                Toggle("联网补封面", isOn: $phoneMusic.usesOnlineArtwork)
-                if phoneMusic.usesOnlineArtwork {
-                    Text("优先补充匹配到的网易云曲目封面，缺少时查询 MusicBrainz 和 Cover Art Archive。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if !phoneMusic.carPlayCoverStatus.isEmpty {
-                    LabeledContent {
-                        if let image = phoneMusic.snapshot.cover {
-                            Image(uiImage: image).resizable().scaledToFill()
-                                .frame(width: 40, height: 40).clipShape(.rect(cornerRadius: 5))
-                        }
-                    } label: {
-                        Text(phoneMusic.carPlayCoverStatus).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                if phoneMusic.carPlayCoverTrack != nil && phoneMusic.snapshot.cover == nil {
-                    PhotosPicker(selection: $coverPhoto, matching: .images) {
-                        Label("从相册补当前曲目封面", systemImage: "photo")
-                    }
-                }
-            }
-        }
-    }
-
     private var previewSection: some View {
         Section("2.4 英寸预览") {
-            Toggle("画面下方显示实时歌词", isOn: $session.showsCarPlayCaption)
-            if session.showsCarPlayCaption {
-                if session.canReconnectCarPlayForMusic && !wantsCarPlayLyrics {
-                    Button("重连以接收画面歌词", systemImage: "arrow.clockwise") {
-                        session.reconnectLocalCarPlayForMusic(preferArtwork: false)
-                    }
-                }
-                if session.hasExternalCarPlaySource {
-                    Text("外部画面显示源端绘制的歌词。本机 CarPlay 可在画面上叠加实时歌词。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else if session.carPlayCaption == nil && !phoneMusic.usesCarPlayOnlineLyrics {
-                    Text("启动本机 CarPlay 并播放支持滚动歌词的歌曲。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
             if hasPreview {
                 CarPlayPhonePreview(frames: previewFrames, reservedTop: session.reservedTop, caption: session.carPlayCaption,
                                     onTouch: touchHandler)

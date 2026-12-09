@@ -20,6 +20,9 @@ struct HomeView: View {
         case .appleMusic, .carPlay: return phoneMusic.snapshot
         }
     }
+    private var projectedMusic: MusicSnapshot {
+        phoneMusic.source == .carPlay ? phoneMusic.carPlayProjectionSnapshot : currentMusic
+    }
     @AppStorage("projection.quality") private var projectionQuality: ProjectionQuality = .compatible
     @AppStorage("projection.frameRate") private var projectionFrameRate: ProjectionFrameRate = .automatic
     @State private var showMusic = false
@@ -46,7 +49,7 @@ struct HomeView: View {
             session.outputQuality = projectionQuality
             session.frameRate = projectionFrameRate
             session.musicTheme = music.theme
-            session.musicSnapshot = currentMusic
+            session.musicSnapshot = projectedMusic
             phoneMusic.observeWhileSelected(session.source == .music || showMusic)
             if session.photoFrame == nil, let image = UIImage(contentsOfFile: photoURL.path) { session.photoFrame = image }
             #if DEBUG
@@ -60,15 +63,17 @@ struct HomeView: View {
         }
         .onReceive(music.$snapshot) { if phoneMusic.source == .local { session.musicSnapshot = $0 } }
         .onReceive(phoneMusic.$snapshot) {
-            if phoneMusic.source == .appleMusic || phoneMusic.source == .carPlay { session.musicSnapshot = $0 }
+            if phoneMusic.source == .appleMusic { session.musicSnapshot = $0 }
+        }
+        .onReceive(phoneMusic.$carPlayProjectionSnapshot) {
+            if phoneMusic.source == .carPlay { session.musicSnapshot = $0 }
         }
         .onReceive(session.$carPlayMusic) { phoneMusic.receiveCarPlayMusic($0) }
         .onReceive(session.$showsCarPlayCaption) { phoneMusic.observeCarPlayCaption($0) }
-        .onReceive(phoneMusic.$carPlaySyncedLyrics) { session.carPlaySyncedLyrics = $0 }
-        .onReceive(phoneMusic.$carPlayTitleIsLyric) { session.showsCarPlayRollingLyrics = $0 }
+        .onReceive(phoneMusic.$carPlayProjectionLyrics) { session.carPlaySyncedLyrics = $0 }
         .onChange(of: phoneMusic.source) { _, value in
             if value != .systemAudio { systemAudio.stop() }
-            session.musicSnapshot = currentMusic
+            session.musicSnapshot = projectedMusic
         }
         .onChange(of: systemAudio.line) { _, _ in
             if phoneMusic.source == .systemAudio { session.musicSnapshot = systemAudio.snapshot }
@@ -116,7 +121,7 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showMusic) {
             MusicSettingsView(music: music, phone: phoneMusic, systemAudio: systemAudio,
-                              carPlayMusicEnabled: session.carPlayMusicEnabled)
+                              session: session)
         }
         .sheet(isPresented: $showInfo) { info }
         .alert("清零本次骑行？", isPresented: $showReset) {
@@ -159,7 +164,12 @@ struct HomeView: View {
             .tag(DockPage.connection)
 
             NavigationStack {
-                CarPlayCastView(session: session, phoneMusic: phoneMusic) { openDock(.connection) }
+                CarPlayCastView(session: session, phoneMusic: phoneMusic,
+                                openConnection: { openDock(.connection) },
+                                openMusicSettings: {
+                                    openDock(.home)
+                                    showMusic = true
+                                })
                     .toolbar(systemBar, for: .tabBar)
             }
             .tabItem { Label(DockPage.carPlay.title, systemImage: DockPage.carPlay.icon) }

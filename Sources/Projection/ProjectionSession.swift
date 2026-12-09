@@ -39,7 +39,6 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
     var musicTheme: MusicTheme = .lyrics
     @Published private(set) var carPlayMusic: CarPlayMusicInfo?
     @Published var carPlaySyncedLyrics: CarPlayLyricLines?
-    @Published var showsCarPlayRollingLyrics = true
     @Published var showsCarPlayCaption = UserDefaults.standard.object(forKey: "carPlay.showsCaption") as? Bool ?? false {
         didSet { UserDefaults.standard.set(showsCarPlayCaption, forKey: "carPlay.showsCaption") }
     }
@@ -60,11 +59,8 @@ enum ProjectionSource: String, CaseIterable, Identifiable {
     var canSendCarPlayTouch: Bool { isLocalCarPlayRunning || carPlayFeed?.canSendTouch == true }
     var carPlayCaption: String? {
         guard showsCarPlayCaption, isLocalCarPlayRunning else { return nil }
-        if let carPlaySyncedLyrics {
-            let caption = carPlaySyncedLyrics.caption
-            return caption.isEmpty ? nil : caption
-        }
-        return showsCarPlayRollingLyrics ? carPlayMusic?.rollingLyric : nil
+        guard let caption = carPlaySyncedLyrics?.caption, !caption.isEmpty else { return nil }
+        return caption
     }
     var reservedTop = SmallDisplay.defaultReservedTop {
         didSet { if oldValue != reservedTop { resetPicture() } }
