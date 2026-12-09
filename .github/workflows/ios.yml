@@ -34,7 +34,7 @@ jobs:
       - name: Upload device IPA and corresponding source
         uses: actions/upload-artifact@v4
         with:
-          name: NineBotPlay-Pro-0.6.14-ipa
+          name: NineBotPlay-Pro-0.6.15-ipa
           path: |
             dist/*.ipa
             dist/*.sha256
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && (inputs.run_simulator_tests || inputs.capture_dock_video) }}
         with:
-          name: NineBotPlay-Pro-0.6.14-build
+          name: NineBotPlay-Pro-0.6.15-build
           path: |
             dist/*.png
             dist/*.mp4
