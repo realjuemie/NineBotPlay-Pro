@@ -2,14 +2,35 @@ import Foundation
 
 enum NetEaseLyrics {
     struct Track: Equatable {
-        let title: String
-        let artist: String
+        enum Identity: Equatable {
+            case label(String)
+            case fields(title: String, artist: String)
+
+            var keywords: String {
+                switch self {
+                case .label(let label): return label
+                case .fields(let title, let artist): return artist.isEmpty ? title : title + " " + artist
+                }
+            }
+
+            var includesArtist: Bool {
+                if case .fields(_, let artist) = self { return !artist.isEmpty }
+                return true
+            }
+        }
+
+        let identity: Identity
         let album: String
         let duration: Int
+        var includeLyrics = true
     }
 
     struct Song: Decodable {
         struct Name: Decodable { let name: String }
+        struct Album: Decodable {
+            let name: String
+            let picUrl: String?
+        }
         struct Original: Decodable {
             let songId: Int64
             let name: String
@@ -18,18 +39,27 @@ enum NetEaseLyrics {
         let id: Int64
         let name: String
         let artists: [Name]
-        let album: Name?
+        let album: Album?
         let duration: Double?
         let original: Original?
 
         private enum CodingKeys: String, CodingKey {
             case id, name, artists = "ar", album = "al", duration = "dt", original = "originSongSimpleData"
         }
+
+        var artworkURL: URL? {
+            guard let image = album?.picUrl, var url = URLComponents(string: image),
+                  let host = url.host, host == "music.126.net" || host.hasSuffix(".music.126.net"),
+                  url.scheme == "http" || url.scheme == "https", url.user == nil, url.password == nil else { return nil }
+            url.scheme = "https"
+            url.queryItems = [.init(name: "param", value: "256y256")]
+            return url.url
+        }
     }
 
     struct Recording {
         let song: Song
-        let timeline: LyricTimeline
+        let timeline: LyricTimeline?
     }
 
     private struct SearchResponse: Decodable {
@@ -54,30 +84,34 @@ enum NetEaseLyrics {
     }()
 
     static func fetch(_ track: Track) async -> Recording? {
-        let keywords = [track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " ")
         let response: SearchResponse? = await request("/cloudsearch", query: [
-            .init(name: "keywords", value: keywords), .init(name: "type", value: "1"),
+            .init(name: "keywords", value: track.identity.keywords), .init(name: "type", value: "1"),
             .init(name: "limit", value: "15")
         ])
         let results = response?.result?.songs ?? []
         let candidates = metadataCandidates(results, track: track)
-        if let match = await loadMatch(candidates) { return match }
+        if let match = await loadMatch(candidates, includeLyrics: track.includeLyrics) { return match }
         guard !Task.isCancelled else { return nil }
         // Some original recordings are only referenced by covers in search results.
         let ids = Set(results.compactMap { song -> Int64? in
             guard let original = song.original, original.songId > 0,
-                  matchesIdentity(title: original.name, artists: original.artists, track: track) else { return nil }
+                  matchesIdentity(title: original.name, artists: original.artists, identity: track.identity) else { return nil }
             return original.songId
         }).subtracting(candidates.map(\.id))
-        guard !ids.isEmpty, let detail: DetailResponse = await request("/song/detail", query: [
+        var originals: [Song] = []
+        if !ids.isEmpty, let detail: DetailResponse = await request("/song/detail", query: [
             .init(name: "ids", value: ids.sorted().map { String($0) }.joined(separator: ","))
-        ]) else { return nil }
-        return await loadMatch(metadataCandidates(detail.songs, track: track))
+        ]) {
+            originals = metadataCandidates(detail.songs, track: track)
+            if let match = await loadMatch(originals, includeLyrics: track.includeLyrics) { return match }
+        }
+        let matches = candidates + originals
+        return (matches.first { $0.artworkURL != nil } ?? matches.first).map { Recording(song: $0, timeline: nil) }
     }
 
     static func metadataCandidates(_ songs: [Song], track: Track) -> [Song] {
         let matching = songs.filter { song in
-            guard song.id > 0, matchesIdentity(title: song.name, artists: song.artists, track: track) else { return false }
+            guard song.id > 0, matchesIdentity(title: song.name, artists: song.artists, identity: track.identity) else { return false }
             guard track.duration > 0 else { return true }
             guard let duration = song.duration else { return false }
             return abs(duration / 1_000 - Double(track.duration)) <= 3
@@ -85,14 +119,24 @@ enum NetEaseLyrics {
         guard !track.album.isEmpty else { return matching }
         let sameAlbum = matching.filter { sameText($0.album?.name ?? "", track.album) }
         if !sameAlbum.isEmpty { return sameAlbum }
-        return !track.artist.isEmpty ? matching : []
+        return track.identity.includesArtist ? matching : []
     }
 
-    private static func matchesIdentity(title: String, artists: [Song.Name], track: Track) -> Bool {
-        guard sameText(title, track.title), !artists.isEmpty else { return false }
-        if track.artist.isEmpty { return true }
-        return ["/", " / ", ",", ", ", "、", " & "].contains { separator in
-            sameText(artists.map(\.name).joined(separator: separator), track.artist)
+    private static func matchesIdentity(title: String, artists: [Song.Name], identity: Track.Identity) -> Bool {
+        guard !artists.isEmpty else { return false }
+        let credits = ["/", ",", ", ", "、", " & "].map { artists.map(\.name).joined(separator: $0) }
+        switch identity {
+        case .fields(let expectedTitle, let expectedArtist):
+            return sameText(title, expectedTitle) &&
+                (expectedArtist.isEmpty || credits.contains { sameText($0, expectedArtist) })
+        case .label(let label):
+            let compactLabel = label.filter { !$0.isWhitespace }
+            return credits.contains { credit in
+                ["/", " - ", " "].contains { delimiter in
+                    let candidate = (credit + delimiter + title).filter { !$0.isWhitespace }
+                    return sameText(candidate, compactLabel)
+                }
+            }
         }
     }
 
@@ -102,7 +146,10 @@ enum NetEaseLyrics {
                      options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
     }
 
-    private static func loadMatch(_ songs: [Song]) async -> Recording? {
+    private static func loadMatch(_ songs: [Song], includeLyrics: Bool) async -> Recording? {
+        guard includeLyrics else {
+            return songs.first { $0.artworkURL != nil }.map { Recording(song: $0, timeline: nil) }
+        }
         var seen: Set<Int64> = []
         // Keep search relevance among versions that pass the metadata checks.
         for song in songs.filter({ seen.insert($0.id).inserted }).prefix(3) {
@@ -113,6 +160,14 @@ enum NetEaseLyrics {
             return Recording(song: song, timeline: timeline)
         }
         return nil
+    }
+
+    static func fetchArtwork(_ url: URL) async -> Data? {
+        let request = URLRequest(url: url, timeoutInterval: 4)
+        guard let (data, response) = try? await session.data(for: request),
+              let response = response as? HTTPURLResponse, response.statusCode == 200,
+              response.mimeType?.hasPrefix("image/") == true, data.count <= 2 * 1024 * 1024 else { return nil }
+        return data
     }
 
     private static func request<Value: Decodable>(_ path: String, query: [URLQueryItem]) async -> Value? {

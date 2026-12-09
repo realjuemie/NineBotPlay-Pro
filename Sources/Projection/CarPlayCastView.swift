@@ -430,7 +430,7 @@ struct CarPlayCastView: View {
             if wantsCarPlayLyrics {
                 Toggle("联网补封面", isOn: $phoneMusic.usesOnlineArtwork)
                 if phoneMusic.usesOnlineArtwork {
-                    Text("用曲名、歌手和专辑查询 MusicBrainz，封面来自 Cover Art Archive。")
+                    Text("优先补充匹配到的网易云曲目封面，缺少时查询 MusicBrainz 和 Cover Art Archive。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if !phoneMusic.carPlayCoverStatus.isEmpty {

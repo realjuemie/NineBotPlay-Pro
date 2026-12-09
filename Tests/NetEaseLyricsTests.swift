@@ -14,11 +14,27 @@ final class NetEaseLyricsTests: XCTestCase {
         ]
         """.utf8)
         let songs = try JSONDecoder().decode([NetEaseLyrics.Song].self, from: data)
-        let track = NetEaseLyrics.Track(title: "江南", artist: "林俊杰", album: "第二天堂", duration: 268)
+        let track = NetEaseLyrics.Track(identity: .label("林俊杰 ／ 江南"), album: "第二天堂", duration: 268)
         XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: track).map(\.id), [3])
-        let withoutAlbum = NetEaseLyrics.Track(title: "江南", artist: "林俊杰", album: "", duration: 268)
+        let withoutAlbum = NetEaseLyrics.Track(identity: .label("林俊杰/江南"), album: "", duration: 268)
         XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: withoutAlbum).map(\.id), [3, 5])
-        let withoutArtist = NetEaseLyrics.Track(title: "江南", artist: "", album: "未知专辑", duration: 268)
+        let withoutArtist = NetEaseLyrics.Track(identity: .fields(title: "江南", artist: ""), album: "未知专辑", duration: 268)
         XCTAssertTrue(NetEaseLyrics.metadataCandidates(songs, track: withoutArtist).isEmpty)
+    }
+
+    func testWholeLabelAllowsSlashInArtistName() throws {
+        let data = Data("""
+        [
+          {"id":1,"name":"Thunderstruck","ar":[{"name":"Tribute"}]},
+          {"id":2,"name":"Thunderstruck","ar":[{"name":"AC/DC"}],
+           "al":{"name":"The Razors Edge","picUrl":"http://p2.music.126.net/cover.jpg"}}
+        ]
+        """.utf8)
+        let songs = try JSONDecoder().decode([NetEaseLyrics.Song].self, from: data)
+        let track = NetEaseLyrics.Track(identity: .label("AC/DC/Thunderstruck"), album: "", duration: 0)
+        XCTAssertEqual(track.identity.keywords, "AC/DC/Thunderstruck")
+        let match = try XCTUnwrap(NetEaseLyrics.metadataCandidates(songs, track: track).first)
+        XCTAssertEqual(match.id, 2)
+        XCTAssertEqual(match.artworkURL?.absoluteString, "https://p2.music.126.net/cover.jpg?param=256y256")
     }
 }

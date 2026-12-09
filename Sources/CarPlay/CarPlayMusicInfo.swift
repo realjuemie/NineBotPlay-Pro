@@ -61,18 +61,6 @@ struct CarPlayMusicInfo {
         return title
     }
 
-    func trackNames(rollingLyrics: Bool) -> (title: String, artist: String) {
-        guard rollingLyrics else { return (title, artist) }
-        // Players send the track label in the artist field and each lyric in the title field.
-        for separator in [" / ", "／", "/"] {
-            guard let range = artist.range(of: separator) else { continue }
-            let singer = artist[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
-            let song = artist[range.upperBound...].trimmingCharacters(in: .whitespaces)
-            if !singer.isEmpty, !song.isEmpty { return (song, singer) }
-        }
-        return (artist, "")
-    }
-
     static func subscribe(artwork: Bool) throws -> IAP2Message {
         func attributes(_ id: UInt16, _ fields: [UInt16]) throws -> IAP2Parameter {
             let data = try fields.reduce(into: Data()) { $0.append(try IAP2Parameter(id: $1, value: Data()).encoded()) }
