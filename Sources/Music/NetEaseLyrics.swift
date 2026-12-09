@@ -104,7 +104,7 @@ enum NetEaseLyrics {
         var seenResults: Set<Int64> = []
         var attemptedLyrics: Set<Int64> = []
         var candidates: [Song] = []
-        for query in searchQueries(track) {
+        for query in searchQueries(track).prefix(3) {
             guard !Task.isCancelled else { return nil }
             let found = await search(query)
             results += found.filter { seenResults.insert($0.id).inserted }
@@ -146,7 +146,7 @@ enum NetEaseLyrics {
 
     /// Keep the original query first. Retry with normalized text, and then with
     /// an optional English translation removed, never with a recording tag removed.
-    static func searchQueries(_ track: Track) -> [String] {
+    static func searchQueries(_ track: Track, includeReordered: Bool = false) -> [String] {
         let normalized = searchKeywords(track)
         let shortened: String?
         switch track.identity {
@@ -162,7 +162,11 @@ enum NetEaseLyrics {
             }
         }
         var seen: Set<String> = []
-        return ([track.identity.keywords, normalized] + [shortened].compactMap { $0 }.map { textForSearch($0, album: track.album) })
+        let reordered: [String]
+        if includeReordered, case .label(let label) = track.identity, let (left, right) = labelParts(label) {
+            reordered = [left + " " + right, right + " " + left].map { textForSearch($0, album: track.album) }
+        } else { reordered = [] }
+        return ([track.identity.keywords, normalized] + [shortened].compactMap { $0 }.map { textForSearch($0, album: track.album) } + reordered)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }
@@ -201,13 +205,36 @@ enum NetEaseLyrics {
         return firstIsTitle ? (first, second) : (second, first)
     }
 
+    static func looksLikeCombinedLabel(_ label: String) -> Bool {
+        labelParts(label) != nil
+    }
+
+    static func looksLikeLyricCredit(_ text: String) -> Bool {
+        text.range(of: #"^\s*(作[词詞曲]|編曲|编曲|演唱|制作人|製作人|混音|发行|發行|词|詞|曲|词曲|詞曲)\s*[:：]"#,
+                   options: .regularExpression) != nil
+    }
+
     private static func labelParts(_ label: String) -> (String, String)? {
-        // Slash and pipe are only used for fallback when there is one possible
-        // boundary. The exact whole-label path still handles names like AC/DC.
-        let parts = label.split(omittingEmptySubsequences: false) { "/／|｜".contains($0) }
-        guard parts.count == 2 else { return nil }
-        let first = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
-        let second = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        // A spaced dash/dot is a stronger boundary than an embedded slash in AC/DC.
+        let separators: Set<Character> = ["-", "–", "—", "−", "－", "·", "・", "•", "‧", "/", "／", "|", "｜"]
+        let spaced = label.indices.filter { index in
+            guard index > label.startIndex, separators.contains(label[index]) else { return false }
+            let next = label.index(after: index)
+            return next < label.endIndex && label[label.index(before: index)].isWhitespace && label[next].isWhitespace
+        }
+        let boundaries = spaced.isEmpty ? label.indices.filter { index in
+            if "/／|｜".contains(label[index]) { return true }
+            guard "-－–—−".contains(label[index]), index > label.startIndex else { return false }
+            let next = label.index(after: index)
+            guard next < label.endIndex else { return false }
+            func isHan(_ char: Character) -> Bool {
+                char.unicodeScalars.contains { (0x3400...0x9fff).contains($0.value) }
+            }
+            return isHan(label[label.index(before: index)]) && isHan(label[next])
+        } : spaced
+        guard boundaries.count == 1, let divider = boundaries.first else { return nil }
+        let first = label[..<divider].trimmingCharacters(in: .whitespacesAndNewlines)
+        let second = label[label.index(after: divider)...].trimmingCharacters(in: .whitespacesAndNewlines)
         return !first.isEmpty && !second.isEmpty ? (first, second) : nil
     }
 
@@ -293,6 +320,8 @@ enum NetEaseLyrics {
         let title: String
         let artist: String
         let translatedBase: String?
+        let normalizedTitle: String
+        let normalizedArtist: String
     }
 
     static func fallbackIdentities(_ track: Track) -> [FallbackIdentity] {
@@ -315,7 +344,10 @@ enum NetEaseLyrics {
             guard (1...100).contains(title.count), (1...100).contains(artist.count),
                   title.rangeOfCharacter(from: .controlCharacters) == nil,
                   artist.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-            return FallbackIdentity(title: title, artist: artist, translatedBase: translatedSubtitleBase(title))
+            guard !looksLikeLyricCredit(title), !looksLikeLyricCredit(artist) else { return nil }
+            return FallbackIdentity(title: title, artist: artist, translatedBase: translatedSubtitleBase(title),
+                                    normalizedTitle: textForSearch(title, album: track.album),
+                                    normalizedArtist: textForSearch(artist, album: ""))
         }
     }
 
@@ -326,8 +358,29 @@ enum NetEaseLyrics {
         let credits = [Song.Name(name: artist)]
         if matchesIdentity(title: title, artists: credits, track: track, ignoreFormatting: false) { return 0 }
         if matchesIdentity(title: title, artists: credits, track: track, ignoreFormatting: true) { return 1 }
-        return matchesIdentity(title: title, artists: credits, track: track, ignoreFormatting: true,
-                               allowTranslatedSubtitle: true) ? 2 : nil
+        if matchesIdentity(title: title, artists: credits, track: track, ignoreFormatting: true,
+                           allowTranslatedSubtitle: true) { return 2 }
+        // Alias matching is deliberately limited to verified names of the same artist.
+        let credited = fallbackArtistSet(artist)
+        guard !credited.isEmpty else { return nil }
+        return fallbackIdentities(track).contains { expected in
+            credited == fallbackArtistSet(expected.artist) &&
+                (sameMetadata(title, expected.title, album: track.album, ignoreFormatting: true)
+                    || matchesTranslatedTitle(title, expected.title, album: track.album))
+        } ? 3 : nil
+    }
+
+    private static func fallbackArtistSet(_ credit: String) -> Set<String> {
+        let protected = credit.replacingOccurrences(of: "AC/DC", with: "ACDC", options: .caseInsensitive)
+            .replacingOccurrences(of: " & ", with: "/")
+        return Set(protected.split(whereSeparator: { "/／,，、".contains($0) }).compactMap { item in
+            let key = metadataKey(String(item), album: "")
+            switch key {
+            case "邓紫棋", "gem", "gem邓紫棋", "邓紫棋gem", "gloriatang", "gemgeteverybodymoving": return "邓紫棋"
+            case "周杰伦", "jaychou": return "周杰伦"
+            default: return key.isEmpty ? nil : key
+            }
+        })
     }
 
     private static func matchesIdentity(title: String, artists: [Song.Name], track: Track, ignoreFormatting: Bool, allowTranslatedSubtitle: Bool = false) -> Bool {

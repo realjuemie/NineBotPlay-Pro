@@ -51,7 +51,7 @@ enum KugouLyrics {
         func active() -> Bool { !Task.isCancelled && clock.now < deadline }
         // Keep the original label first; then retry normalized and translation-free
         // forms. Only the song/artist keywords and duration go upstream.
-        for query in NetEaseLyrics.searchQueries(track).prefix(3) {
+        for query in NetEaseLyrics.searchQueries(track, includeReordered: true).prefix(5) {
             guard active(), downloads < 2 else { return nil }
             guard !query.isEmpty, query.count <= 180,
                   let url = endpoint("/search", [

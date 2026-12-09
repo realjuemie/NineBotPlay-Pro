@@ -35,6 +35,8 @@ struct Identity {
     title: String,
     artist: String,
     translated_base: Option<String>,
+    normalized_title: Option<String>,
+    normalized_artist: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -98,7 +100,7 @@ pub unsafe extern "C" fn nr_lyrics_start(data: *const u8, len: usize) -> u64 {
     let result = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&result);
     let handle = runtime.spawn(async move {
-        let text = timeout(Duration::from_secs(7), search(query))
+        let text = timeout(Duration::from_secs(12), search(query))
             .await
             .ok()
             .flatten()
@@ -154,6 +156,8 @@ fn valid(query: &Query) -> bool {
     (1..=2).contains(&query.identities.len())
         && query.identities.iter().all(|i| {
             text(&i.title) && text(&i.artist) && i.translated_base.as_deref().is_none_or(text)
+                && i.normalized_title.as_deref().filter(|s| !s.is_empty()).is_none_or(text)
+                && i.normalized_artist.as_deref().filter(|s| !s.is_empty()).is_none_or(text)
         })
         && query
             .duration_ms
@@ -187,21 +191,17 @@ async fn from_provider(provider: Searchers, query: &Query) -> Option<Hit> {
         Searchers::AmllTtmlDb => (Box::new(AmllTtmlDbSearcher), "amll"),
         _ => return None,
     };
-    let mut keywords = Vec::new();
-    for i in &query.identities {
-        for title in [Some(i.title.as_str()), i.translated_base.as_deref()]
-            .into_iter()
-            .flatten()
-        {
-            let q = format!("{title} {}", i.artist);
-            if !keywords.contains(&q) {
-                keywords.push(q);
-            }
-        }
-    }
+    let keywords = search_terms(query);
     let mut attempted = HashSet::new();
-    for word in keywords.into_iter().take(3) {
-        let candidates = searcher.search_for_results_str(&word).await.ok()?;
+    for word in keywords {
+        let candidates = match timeout(Duration::from_millis(3400), searcher.search_for_results_str(&word)).await {
+            Ok(Ok(candidates)) => candidates,
+            // A slow keyword needn't consume the entire fallback budget.
+            Err(_) => continue,
+            Ok(Err(lyrics_helper::SearchError::Http(error))) if error.is_timeout() => continue,
+            // Do not retry different keywords on an authorization/rate-limit/API denial.
+            Ok(Err(_)) => return None,
+        };
         let mut matches: Vec<_> = candidates
             .into_iter()
             .take(40)
@@ -224,8 +224,11 @@ async fn from_provider(provider: Searchers, query: &Query) -> Option<Hit> {
             if !attempted.insert(candidate.id.clone()) {
                 continue;
             }
-            let Ok(Some(fetched)) = fetch_lyrics(&candidate).await else {
-                continue;
+            let fetched = match timeout(Duration::from_millis(4200), fetch_lyrics(&candidate)).await {
+                Ok(Ok(Some(fetched))) => fetched,
+                Ok(Ok(None)) | Err(_) => continue,
+                Ok(Err(lyrics_helper::SearchError::Status(401 | 403 | 429))) => return None,
+                Ok(Err(_)) => continue,
             };
             for original in fetched.originals {
                 if let Some(lrc) = line_lrc(&original, candidate.duration_ms.or(query.duration_ms))
@@ -242,6 +245,62 @@ async fn from_provider(provider: Searchers, query: &Query) -> Option<Hit> {
         }
     }
     None
+}
+
+fn search_terms(query: &Query) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push = |word: String| {
+        let collapsed = word.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !collapsed.is_empty() && collapsed.chars().count() <= 180 && seen.insert(collapsed.to_lowercase()) {
+            words.push(collapsed);
+        }
+    };
+    // Try all known orientations before broader forms.
+    for i in &query.identities { push(format!("{} {}", i.title, i.artist)); }
+    for i in &query.identities {
+        if let Some(base) = i.translated_base.as_deref() { push(format!("{base} {}", i.artist)); }
+        let title = i.normalized_title.as_deref().filter(|s| !s.is_empty()).unwrap_or(&i.title);
+        let artist = i.normalized_artist.as_deref().filter(|s| !s.is_empty()).unwrap_or(&i.artist);
+        push(to_simplified(&format!("{title} {artist}")));
+        let current = key(&i.artist);
+        let canonical = canonical_artist(&current);
+        let alias = if canonical != current {
+            Some(canonical.as_str())
+        } else {
+            match canonical.as_str() { "邓紫棋" => Some("G.E.M. 邓紫棋"), "周杰伦" => Some("Jay Chou"), _ => None }
+        };
+        if let Some(alias) = alias { push(format!("{title} {alias}")); }
+    }
+    for i in &query.identities {
+        // Title-only is a search query, never a relaxation of candidate validation.
+        push(i.translated_base.clone().unwrap_or_else(|| i.title.clone()));
+    }
+    for i in &query.identities { push(format!("{} {}", i.artist, i.title)); }
+    // Reserve space for the clean title even with two orientations.
+    if words.len() > 5 {
+        let title = &query.identities[0];
+        let last = title.translated_base.as_deref().unwrap_or(&title.title);
+        words.truncate(4);
+        if !words.iter().any(|q| q.eq_ignore_ascii_case(last)) { words.push(last.to_owned()); }
+    }
+    words
+}
+
+fn canonical_artist(key: &str) -> String {
+    match key {
+        "邓紫棋" | "gem" | "gem邓紫棋" | "邓紫棋gem" | "gloriatang" | "gemgeteverybodymoving" => "邓紫棋".into(),
+        "周杰伦" | "jaychou" => "周杰伦".into(),
+        _ => key.to_owned(),
+    }
+}
+
+fn artist_keys<'a>(source: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut keys: Vec<_> = source.map(|artist| canonical_artist(&key(artist)))
+        .filter(|key| !key.is_empty()).collect();
+    keys.sort();
+    keys.dedup();
+    keys
 }
 
 fn key(text: &str) -> String {
@@ -284,14 +343,13 @@ fn rank(candidate: &SearchResult, query: &Query) -> Option<(u8, i32)> {
             if credit.is_empty() {
                 return None;
             }
-            let mut requested: Vec<_> = split_artists(&i.artist).iter().map(|a| key(a)).collect();
-            let mut returned = artists.clone();
-            requested.sort();
-            returned.sort();
-            if credit != artists.concat() && requested != returned {
-                return None;
-            }
-            if title == key(&i.title) {
+            let parts = split_artists(&i.artist);
+            let requested = artist_keys(parts.iter().map(String::as_str));
+            let returned = artist_keys(candidate.artists.iter().map(String::as_str));
+            if credit != artists.concat() && requested != returned { return None; }
+            if title == key(&i.title)
+                || i.normalized_title.as_deref().is_some_and(|normalized| title == key(normalized))
+            {
                 Some((0, delta))
             } else if i
                 .translated_base
@@ -357,6 +415,8 @@ mod tests {
                 title: "21克博物馆 (Full of Empty)".into(),
                 artist: "门尼".into(),
                 translated_base: Some("21克博物馆".into()),
+                    normalized_title: None,
+                    normalized_artist: None,
             }],
             duration_ms: Some(261_000),
         };
@@ -412,6 +472,8 @@ mod live {
                     title: title.into(),
                     artist: artist.into(),
                     translated_base: base.map(str::to_owned),
+                    normalized_title: None,
+                    normalized_artist: None,
                 }],
                 duration_ms: duration,
             };
@@ -479,5 +541,36 @@ mod ffi_tests {
             nr_lyrics_free(result);
         }
         assert!(nr_lyrics_poll(token).is_null());
+    }
+}
+
+#[cfg(test)]
+mod fuzzy_tests {
+    use super::*;
+
+    fn query() -> Query {
+        Query { identities: vec![Identity {
+            title: "光年之外 (Light Years Away)".into(), artist: "G.E.M. 鄧紫棋".into(),
+            translated_base: Some("光年之外".into()),
+            normalized_title: Some("光年之外 Light Years Away".into()),
+            normalized_artist: Some("G E M 邓紫棋".into()),
+        }], duration_ms: Some(235_000) }
+    }
+
+    #[test]
+    fn widens_keywords_without_widening_candidate_acceptance() {
+        let query = query();
+        let terms = search_terms(&query);
+        assert_eq!(terms[0], "光年之外 (Light Years Away) G.E.M. 鄧紫棋");
+        assert!(terms.iter().any(|q| q == "光年之外"));
+        assert!(terms.len() <= 5);
+        let make = |title: &str, artists: &[&str], duration| SearchResult::new(
+            Searchers::QQMusic, title.into(), artists.iter().map(|a| (*a).into()).collect(),
+            "".into(), Some(duration), "test".into(),
+        );
+        assert!(rank(&make("光年之外", &["邓紫棋", "Gloria Tang"], 234_000), &query).is_some());
+        assert!(rank(&make("光年之外", &["邓紫棋", "翻唱歌手"], 234_000), &query).is_none());
+        assert!(rank(&make("光年之外 (Live)", &["G.E.M."], 234_000), &query).is_none());
+        assert!(rank(&make("光年之外", &["G.E.M."], 32_000), &query).is_none());
     }
 }

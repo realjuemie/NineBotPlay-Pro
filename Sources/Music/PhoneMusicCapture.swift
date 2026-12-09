@@ -157,7 +157,9 @@ struct CarPlayLyricLines: Equatable {
 
     private func carPlayTrackLabel(_ info: CarPlayMusicInfo) -> String? {
         guard carPlayTitleIsLyric,
-              ["/", "／", "|", "｜", " - "].contains(where: { info.artist.contains($0) }) else { return nil }
+              NetEaseLyrics.looksLikeCombinedLabel(info.artist)
+                || ["/", "／", "|", "｜", " - "].contains(where: { info.artist.contains($0) })
+        else { return nil }
         return info.artist
     }
 
@@ -345,7 +347,8 @@ struct CarPlayLyricLines: Equatable {
             identity = qishui.usesWholeLabel ? .label(qishui.title) : .fields(title: qishui.title, artist: qishui.artist)
         } else if let label = carPlayTrackLabel(info) {
             identity = .label(label)
-        } else if !info.title.isEmpty && (!info.artist.isEmpty || !info.album.isEmpty || duration > 0) {
+        } else if !info.title.isEmpty && !NetEaseLyrics.looksLikeLyricCredit(info.title) &&
+                    (!info.artist.isEmpty || !info.album.isEmpty || duration > 0) {
             identity = .fields(title: info.title, artist: info.artist)
         } else {
             identity = nil

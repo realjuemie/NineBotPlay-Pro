@@ -42,7 +42,7 @@ enum LyricsHelperNative {
         guard token != 0 else { return nil }
         defer { nr_lyrics_cancel(token) }
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(8)
+        let deadline = clock.now + .seconds(13)
         while !Task.isCancelled, clock.now < deadline {
             if let result = nr_lyrics_poll(token) {
                 defer { nr_lyrics_free(result) }

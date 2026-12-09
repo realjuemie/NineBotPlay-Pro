@@ -37,3 +37,24 @@ final class LyricsHelperNativeTests: XCTestCase {
         return try? JSONSerialization.data(withJSONObject: fields)
     }
 }
+
+extension LyricsHelperNativeTests {
+    func testDashDotAndEmbeddedSlashKeepStableTitleAndArtist() {
+        for label in ["买辣椒也用券 - 起风了", "起风了 — 买辣椒也用券", "起风了 · 买辣椒也用券"] {
+            let track = NetEaseLyrics.Track(identity: .label(label), album: "", duration: 325)
+            XCTAssertTrue(NetEaseLyrics.looksLikeCombinedLabel(label))
+            XCTAssertTrue(NetEaseLyrics.fallbackIdentities(track).contains { $0.title == "起风了" && $0.artist == "买辣椒也用券" })
+        }
+        let acdc = NetEaseLyrics.Track(identity: .label("Thunderstruck - AC/DC"), album: "", duration: 292)
+        XCTAssertTrue(NetEaseLyrics.fallbackIdentities(acdc).contains { $0.title == "Thunderstruck" && $0.artist == "AC/DC" })
+        XCTAssertFalse(NetEaseLyrics.looksLikeCombinedLabel("Song - Artist - Extra"))
+        XCTAssertTrue(NetEaseLyrics.looksLikeLyricCredit("编曲：某人"))
+    }
+
+    func testKnownArtistAliasesDoNotPermitCoversOrLiveRecordings() {
+        let track = NetEaseLyrics.Track(identity: .fields(title: "光年之外", artist: "邓紫棋"), album: "", duration: 235)
+        XCTAssertNotNil(NetEaseLyrics.fallbackMatchRank(title: "光年之外", artist: "G.E.M. 邓紫棋 / Gloria Tang", track: track))
+        XCTAssertNil(NetEaseLyrics.fallbackMatchRank(title: "光年之外 (Live)", artist: "G.E.M.", track: track))
+        XCTAssertNil(NetEaseLyrics.fallbackMatchRank(title: "光年之外", artist: "G.E.M. / 翻唱歌手", track: track))
+    }
+}
