@@ -5,7 +5,7 @@ import SwiftUI
 
 final class ProjectionSourceTests: XCTestCase {
     func testCarWithinEndpointAndCodecs() throws {
-        XCTAssertEqual(CarWithinFeed.endpoint("127.0.0.1:8080")?.absoluteString, "http://127.0.0.1:8080/video")
+        XCTAssertEqual(CarWithinFeed.endpoint("127.0.0.1:8080")?.raw.absoluteString, "http://127.0.0.1:8080/video")
         XCTAssertNil(CarWithinFeed.endpoint("file:///etc/video"))
         XCTAssertNil(CarWithinFeed.endpoint("http://name:password@localhost/video"))
         for (index, fixture) in Self.videoFixtures.enumerated() {
