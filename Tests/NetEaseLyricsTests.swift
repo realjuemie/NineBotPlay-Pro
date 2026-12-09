@@ -42,4 +42,27 @@ final class NetEaseLyricsTests: XCTestCase {
         XCTAssertEqual(match.id, 2)
         XCTAssertEqual(match.artworkURL?.absoluteString, "https://p2.music.126.net/cover.jpg?param=256y256")
     }
+
+    func testSearchIgnoresDecorativeBracketsAndKeepsRecordingVersions() throws {
+        let data = Data("""
+        [
+          {"id":1,"name":"江南","ar":[{"name":"林俊杰"}],"al":{"name":"第二天堂"}},
+          {"id":2,"name":"江南 (Live)","ar":[{"name":"林俊杰"}],"al":{"name":"Live"}},
+          {"id":3,"name":"江南（粤语版）","ar":[{"name":"林俊杰"}]}
+        ]
+        """.utf8)
+        let songs = try JSONDecoder().decode([NetEaseLyrics.Song].self, from: data)
+        let decorated = NetEaseLyrics.Track(identity: .label("【江南（正式版）】｜林俊杰"), album: "", duration: 0)
+        XCTAssertEqual(decorated.identity.keywords, "【江南（正式版）】｜林俊杰")
+        XCTAssertEqual(NetEaseLyrics.searchKeywords(decorated), "江南 林俊杰")
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: decorated).map(\.id), [1])
+        let albumLabel = NetEaseLyrics.Track(identity: .label("林俊杰/江南（第二天堂）"), album: "第二天堂", duration: 0)
+        XCTAssertEqual(NetEaseLyrics.searchKeywords(albumLabel), "林俊杰 江南")
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: albumLabel).map(\.id), [1])
+        let live = NetEaseLyrics.Track(identity: .label("江南（Live）/林俊杰"), album: "Live", duration: 0)
+        XCTAssertEqual(NetEaseLyrics.searchKeywords(live), "江南 Live 林俊杰")
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: live).map(\.id), [2])
+        let cantonese = NetEaseLyrics.Track(identity: .fields(title: "【江南】 (粤语版)", artist: "林俊杰"), album: "", duration: 0)
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: cantonese).map(\.id), [3])
+    }
 }

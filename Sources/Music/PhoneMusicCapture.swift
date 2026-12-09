@@ -154,7 +154,7 @@ struct CarPlayLyricLines: Equatable {
 
     private func carPlayTrackLabel(_ info: CarPlayMusicInfo) -> String? {
         guard carPlayTitleIsLyric,
-              info.artist.contains("/") || info.artist.contains("／") || info.artist.contains(" - ") else { return nil }
+              ["/", "／", "|", "｜", " - "].contains(where: { info.artist.contains($0) }) else { return nil }
         return info.artist
     }
 
