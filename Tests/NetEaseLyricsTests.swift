@@ -3,6 +3,43 @@ import XCTest
 @testable import NineRide
 
 final class NetEaseLyricsTests: XCTestCase {
+    func testCarPlayBilingualTitleRetriesAndRejectsWrongRecordings() throws {
+        let songs = try JSONDecoder().decode([NetEaseLyrics.Song].self, from: Data("""
+        [
+          {"id":1,"name":"21克博物馆","ar":[{"name":"翻唱者"}],"dt":261000},
+          {"id":2,"name":"21克博物馆 (Live Recording)","ar":[{"name":"门尼"}],"dt":261000},
+          {"id":3,"name":"21克博物馆","ar":[{"name":"門尼"}],"dt":261400},
+          {"id":4,"name":"21克博物馆 (Full Of Empty)","ar":[{"name":"门尼"}],"dt":261200},
+          {"id":5,"name":"21克博物馆","ar":[{"name":"门尼"}],"dt":245000},
+          {"id":6,"name":"21克博物馆 (Different English Title)","ar":[{"name":"门尼"}],"dt":261000}
+        ]
+        """.utf8))
+        for label in ["门尼/21克博物馆 (Full of Empty)", "21克博物馆（Full of Empty）｜門尼"] {
+            let track = NetEaseLyrics.Track(identity: .label(label), album: "", duration: 261)
+            XCTAssertEqual(NetEaseLyrics.searchQueries(track).last, "21克博物馆 门尼")
+            XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: track).map(\.id), [4, 3])
+        }
+        let display = NetEaseLyrics.displayFields(for: "门尼/21克博物馆 (Full of Empty)")
+        XCTAssertEqual(display?.title, "21克博物馆 (Full of Empty)")
+        XCTAssertEqual(display?.artist, "门尼")
+        XCTAssertNil(NetEaseLyrics.displayFields(for: "AC/DC/测试歌 (An English Title)"))
+        let structured = NetEaseLyrics.Track(
+            identity: .fields(title: "21克博物馆 (Full of Empty)", artist: "门尼"), album: "", duration: 261)
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: structured).map(\.id), [4, 3])
+        let noArtist = NetEaseLyrics.Track(
+            identity: .fields(title: "21克博物馆 (Full of Empty)", artist: ""), album: "", duration: 261)
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: noArtist).map(\.id), [4])
+    }
+
+    func testFallbackDoesNotStripRecordingTagsOrAmbiguousArtistSeparator() {
+        for annotation in ["Live Recording", "Remastered 2011", "Acoustic Version", "Radio Edit", "Sped Up"] {
+            let track = NetEaseLyrics.Track(identity: .label("歌手/测试歌 (\(annotation))"), album: "", duration: 0)
+            XCTAssertFalse(NetEaseLyrics.searchQueries(track).contains("测试歌 歌手"))
+        }
+        let acdc = NetEaseLyrics.Track(identity: .label("AC/DC/测试歌 (An English Title)"), album: "", duration: 0)
+        XCTAssertFalse(NetEaseLyrics.searchQueries(acdc).contains("测试歌 DC"))
+    }
+
     func testCloudSearchMetadataRejectsCoversAndDifferentDurations() throws {
         let data = Data("""
         [

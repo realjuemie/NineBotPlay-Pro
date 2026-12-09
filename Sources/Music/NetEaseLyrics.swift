@@ -100,20 +100,24 @@ enum NetEaseLyrics {
     private static let traditionalToSimplified = StringTransform(rawValue: "Traditional-Simplified")
 
     static func fetch(_ track: Track) async -> Recording? {
-        let keywords = track.identity.keywords
-        var results = await search(keywords)
-        var candidates = metadataCandidates(results, track: track)
-        let retry = searchKeywords(track)
-        if candidates.isEmpty, !retry.isEmpty, retry != keywords, !Task.isCancelled {
-            results += await search(retry)
+        var results: [Song] = []
+        var seenResults: Set<Int64> = []
+        var attemptedLyrics: Set<Int64> = []
+        var candidates: [Song] = []
+        for query in searchQueries(track) {
+            guard !Task.isCancelled else { return nil }
+            let found = await search(query)
+            results += found.filter { seenResults.insert($0.id).inserted }
             candidates = metadataCandidates(results, track: track)
+            if let match = await loadMatch(candidates, includeLyrics: track.includeLyrics,
+                                           attempted: &attemptedLyrics) { return match }
         }
-        if let match = await loadMatch(candidates, includeLyrics: track.includeLyrics) { return match }
         guard !Task.isCancelled else { return nil }
         // Some original recordings are only referenced by covers in search results.
         let ids = Set(results.compactMap { song -> Int64? in
             guard let original = song.original, original.songId > 0,
-                  matchesIdentity(title: original.name, artists: original.artists, track: track, ignoreFormatting: true) else { return nil }
+                  matchesIdentity(title: original.name, artists: original.artists, track: track,
+                                  ignoreFormatting: true, allowTranslatedSubtitle: true) else { return nil }
             return original.songId
         }).subtracting(candidates.map(\.id))
         var originals: [Song] = []
@@ -121,7 +125,8 @@ enum NetEaseLyrics {
             .init(name: "ids", value: ids.sorted().map { String($0) }.joined(separator: ","))
         ]) {
             originals = metadataCandidates(detail.songs, track: track)
-            if let match = await loadMatch(originals, includeLyrics: track.includeLyrics) { return match }
+            if let match = await loadMatch(originals, includeLyrics: track.includeLyrics,
+                                           attempted: &attemptedLyrics) { return match }
         }
         let matches = candidates + originals
         return (matches.first { $0.artworkURL != nil } ?? matches.first).map { Recording(song: $0, timeline: nil) }
@@ -137,6 +142,82 @@ enum NetEaseLyrics {
 
     static func searchKeywords(_ track: Track) -> String {
         textForSearch(track.identity.keywords, album: track.album)
+    }
+
+    /// Keep the original query first. Retry with normalized text, and then with
+    /// an optional English translation removed, never with a recording tag removed.
+    static func searchQueries(_ track: Track) -> [String] {
+        let normalized = searchKeywords(track)
+        let shortened: String?
+        switch track.identity {
+        case .fields(let title, let artist):
+            shortened = translatedSubtitleBase(title).map { $0 + " " + artist }
+        case .label(let label):
+            if let (first, second) = labelParts(label) {
+                if let title = translatedSubtitleBase(second) { shortened = title + " " + first }
+                else if let title = translatedSubtitleBase(first) { shortened = title + " " + second }
+                else { shortened = nil }
+            } else {
+                shortened = nil
+            }
+        }
+        var seen: Set<String> = []
+        return ([track.identity.keywords, normalized] + [shortened].compactMap { $0 }.map { textForSearch($0, album: track.album) })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
+    private static let translatedSubtitle = try! NSRegularExpression(
+        pattern: #"\s*[（(\[]([A-Za-z][A-Za-z0-9 '&+.,:-]{1,79})[）)\]]\s*$"#
+    )
+    private static let protectedSubtitleWords: Set<String> = [
+        "live", "remaster", "remastered", "remix", "mix", "cover", "acoustic", "instrumental",
+        "karaoke", "demo", "dj", "version", "edit", "radio", "deluxe", "concert", "session",
+        "rehearsal", "unplugged", "piano", "orchestral", "mono", "stereo", "rework", "tribute",
+        "sped", "slowed", "reverb", "clean", "explicit", "extended", "short", "recording",
+        "feat", "featuring", "with", "ft", "bonus"
+    ]
+
+    private static func translatedSubtitleBase(_ title: String) -> String? {
+        guard let match = translatedSubtitle.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+              let matchRange = Range(match.range, in: title),
+              let noteRange = Range(match.range(at: 1), in: title) else { return nil }
+        let base = title[..<matchRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard base.unicodeScalars.filter({ (0x3400...0x9fff).contains($0.value) }).count >= 2 else { return nil }
+        let words = title[noteRange].lowercased().split(whereSeparator: { !$0.isLetter })
+        guard words.count >= 2,
+              !title[noteRange].contains(where: \.isNumber),
+              !words.contains(where: { protectedSubtitleWords.contains(String($0)) }) else { return nil }
+        return base
+    }
+
+    /// A recognizable translated song title can disambiguate the label for
+    /// display even when the network or lyric matching is unavailable.
+    static func displayFields(for label: String) -> (title: String, artist: String)? {
+        guard let (first, second) = labelParts(label) else { return nil }
+        let firstIsTitle = translatedSubtitleBase(first) != nil
+        let secondIsTitle = translatedSubtitleBase(second) != nil
+        guard firstIsTitle != secondIsTitle else { return nil }
+        return firstIsTitle ? (first, second) : (second, first)
+    }
+
+    private static func labelParts(_ label: String) -> (String, String)? {
+        // Slash and pipe are only used for fallback when there is one possible
+        // boundary. The exact whole-label path still handles names like AC/DC.
+        let parts = label.split(omittingEmptySubsequences: false) { "/／|｜".contains($0) }
+        guard parts.count == 2 else { return nil }
+        let first = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        let second = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        return !first.isEmpty && !second.isEmpty ? (first, second) : nil
+    }
+
+    private static func matchesTranslatedTitle(_ actual: String, _ expected: String, album: String) -> Bool {
+        // One side must be the unannotated title. Never equate two distinct subtitles.
+        if let base = translatedSubtitleBase(actual),
+           sameMetadata(base, expected, album: album, ignoreFormatting: true) { return true }
+        if let base = translatedSubtitleBase(expected),
+           sameMetadata(actual, base, album: album, ignoreFormatting: true) { return true }
+        return false
     }
 
     private static func textForSearch(_ text: String, album: String) -> String {
@@ -175,7 +256,8 @@ enum NetEaseLyrics {
 
     static func metadataCandidates(_ songs: [Song], track: Track) -> [Song] {
         let matching = songs.filter { song in
-            guard song.id > 0, matchesIdentity(title: song.name, artists: song.artists, track: track, ignoreFormatting: true) else { return false }
+            guard song.id > 0, matchesIdentity(title: song.name, artists: song.artists, track: track,
+                                              ignoreFormatting: true, allowTranslatedSubtitle: true) else { return false }
             guard track.duration > 0 else { return true }
             guard let duration = song.duration else { return false }
             return abs(duration / 1_000 - Double(track.duration)) <= 3
@@ -187,16 +269,27 @@ enum NetEaseLyrics {
             let sameAlbum = matching.filter { sameMetadata($0.album?.name ?? "", track.album, album: "", ignoreFormatting: true) }
             eligible = sameAlbum.isEmpty && track.identity.includesArtist ? matching : sameAlbum
         }
-        let exact = eligible.filter { matchesIdentity(title: $0.name, artists: $0.artists, track: track, ignoreFormatting: false) }
-        let preferred = exact.isEmpty ? eligible : exact
-        guard case .fields(let expectedTitle, _) = track.identity else { return preferred }
-        let correctlyOrdered = preferred.filter {
-            sameMetadata($0.name, expectedTitle, album: track.album, ignoreFormatting: exact.isEmpty)
+        let ranked = eligible.enumerated().map { index, song -> (Int, Int, Int, Double, Song) in
+            let rank: Int
+            if matchesIdentity(title: song.name, artists: song.artists, track: track, ignoreFormatting: false) {
+                rank = 0
+            } else if matchesIdentity(title: song.name, artists: song.artists, track: track, ignoreFormatting: true) {
+                rank = 1
+            } else { rank = 2 }
+            let reversed: Int
+            if case .fields(let expected, _) = track.identity {
+                reversed = (sameMetadata(song.name, expected, album: track.album, ignoreFormatting: true)
+                    || matchesTranslatedTitle(song.name, expected, album: track.album)) ? 0 : 1
+            } else { reversed = 0 }
+            let durationDelta = track.duration > 0 ? abs((song.duration ?? 0) / 1_000 - Double(track.duration)) : 0
+            return (rank, reversed, index, durationDelta, song)
         }
-        return correctlyOrdered.isEmpty ? preferred : correctlyOrdered
+        return ranked.sorted { a, b in
+            (a.0, a.1, a.3, a.2) < (b.0, b.1, b.3, b.2)
+        }.map { $0.4 }
     }
 
-    private static func matchesIdentity(title: String, artists: [Song.Name], track: Track, ignoreFormatting: Bool) -> Bool {
+    private static func matchesIdentity(title: String, artists: [Song.Name], track: Track, ignoreFormatting: Bool, allowTranslatedSubtitle: Bool = false) -> Bool {
         guard !artists.isEmpty else { return false }
         let names = artists.map(\.name)
         let credits = names.count == 1 ? names : ["/", ",", ", ", "、", " & "].map { names.joined(separator: $0) }
@@ -208,16 +301,24 @@ enum NetEaseLyrics {
             if matches(title, expectedTitle) {
                 return expectedArtist.isEmpty || credits.contains { matches($0, expectedArtist) }
             }
-            return !expectedArtist.isEmpty && matches(title, expectedArtist) &&
-                credits.contains { matches($0, expectedTitle) }
+            if !expectedArtist.isEmpty && matches(title, expectedArtist) &&
+                credits.contains(where: { matches($0, expectedTitle) }) { return true }
+            return allowTranslatedSubtitle && !expectedArtist.isEmpty &&
+                matchesTranslatedTitle(title, expectedTitle, album: track.album) &&
+                credits.contains { matches($0, expectedArtist) }
         case .label(let label):
             if ignoreFormatting {
                 let expected = metadataKey(label, album: track.album)
                 let song = metadataKey(title, album: track.album)
                 guard !expected.isEmpty, !song.isEmpty else { return false }
-                return credits.contains { credit in
+                if credits.contains(where: { credit in
                     let singer = metadataKey(credit, album: track.album)
                     return !singer.isEmpty && (sameText(singer + song, expected) || sameText(song + singer, expected))
+                }) { return true }
+                guard allowTranslatedSubtitle, let (left, right) = labelParts(label) else { return false }
+                return credits.contains { credit in
+                    (matches(credit, left) && matchesTranslatedTitle(title, right, album: track.album)) ||
+                    (matches(credit, right) && matchesTranslatedTitle(title, left, album: track.album))
                 }
             }
             let compactLabel = label.filter { !$0.isWhitespace }
@@ -248,14 +349,16 @@ enum NetEaseLyrics {
                      options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
     }
 
-    private static func loadMatch(_ songs: [Song], includeLyrics: Bool) async -> Recording? {
+    private static func loadMatch(_ songs: [Song], includeLyrics: Bool, attempted: inout Set<Int64>) async -> Recording? {
         guard includeLyrics else {
             return songs.first { $0.artworkURL != nil }.map { Recording(song: $0, timeline: nil) }
         }
-        var seen: Set<Int64> = []
-        // Keep search relevance among versions that pass the metadata checks.
-        for song in songs.filter({ seen.insert($0.id).inserted }).prefix(3) {
-            guard !Task.isCancelled else { return nil }
+        // Don't retry the same song when the next search returns overlapping results.
+        var phaseCount = 0
+        for song in songs {
+            guard !Task.isCancelled, attempted.count < 6, phaseCount < 3 else { return nil }
+            guard attempted.insert(song.id).inserted else { continue }
+            phaseCount += 1
             guard let result: LyricResponse = await request("/lyric", query: [.init(name: "id", value: String(song.id))]),
                   let raw = result.lrc?.lyric, let timeline = try? LyricTimeline.validated(raw),
                   timeline.cues.count >= 2 else { continue }

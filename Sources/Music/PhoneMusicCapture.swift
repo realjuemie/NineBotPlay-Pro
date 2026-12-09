@@ -269,15 +269,16 @@ struct CarPlayLyricLines: Equatable {
         let title = qishui?.title ?? label ?? info.title
         let artist = qishui?.artist ?? (label == nil ? info.artist : "")
         let matchedSong = netEaseMatch?.song
+        let displayFields = label.flatMap { NetEaseLyrics.displayFields(for: $0) }
         let displayedTitle = qishui.flatMap { $0.usesWholeLabel ? nil : $0.title }
-            ?? matchedSong?.name ?? (title.isEmpty ? "CarPlay 音乐" : title)
+            ?? matchedSong?.name ?? displayFields?.title ?? (title.isEmpty ? "CarPlay 音乐" : title)
         let line = carPlayTitleIsLyric ? info.rollingLyric ?? "" : ""
         let coverTrack = carPlayCoverTrack
         if manualArtwork?.track != coverTrack { manualArtwork = nil }
         let needsOnlineCover = usesOnlineArtwork && info.artwork == nil && manualArtwork == nil
         let duration = info.duration > 0 ? info.duration : (matchedSong?.duration ?? 0) / 1_000
         let resolvedArtist = qishui.flatMap { $0.usesWholeLabel ? nil : $0.artist }
-            ?? matchedSong?.artists.map(\.name).joined(separator: " / ") ?? artist
+            ?? matchedSong?.artists.map(\.name).joined(separator: " / ") ?? displayFields?.artist ?? artist
         if needsOnlineCover && netEaseTask == nil {
             let artworkTrack = matchedSong.map { song in
                 OnlineArtwork.Track(title: song.name, artist: resolvedArtist,
