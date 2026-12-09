@@ -374,7 +374,7 @@ enum NetEaseLyrics {
         let protected = credit.replacingOccurrences(of: "AC/DC", with: "ACDC", options: .caseInsensitive)
             .replacingOccurrences(of: " & ", with: "/")
         return Set(protected.split(whereSeparator: { "/／,，、".contains($0) }).compactMap { item in
-            let key = metadataKey(String(item), album: "")
+            let key = metadataKey(String(item), album: "").lowercased()
             switch key {
             case "邓紫棋", "gem", "gem邓紫棋", "邓紫棋gem", "gloriatang", "gemgeteverybodymoving": return "邓紫棋"
             case "周杰伦", "jaychou": return "周杰伦"
