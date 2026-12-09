@@ -1,7 +1,7 @@
 import Foundation
 
-struct LyricTimeline: Equatable {
-    struct Cue: Equatable {
+struct LyricTimeline: Equatable, Sendable {
+    struct Cue: Equatable, Sendable {
         let time: TimeInterval
         let text: String
     }

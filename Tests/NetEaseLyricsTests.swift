@@ -138,3 +138,19 @@ final class NetEaseLyricsTests: XCTestCase {
         XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: remaster).map(\.id), [5])
     }
 }
+
+extension NetEaseLyricsTests {
+    func testScreenCreditRetainsArtistAndRejectsDifferentFilmOrRecording() throws {
+        let label = "雷佳/人世间 (电视剧《人世间》主题曲)"
+        let track = NetEaseLyrics.Track(identity: .label(label), album: "", duration: 253)
+        XCTAssertTrue(NetEaseLyrics.searchQueries(track).contains("人世间 雷佳"))
+        XCTAssertEqual(NetEaseLyrics.displayFields(for: label)?.artist, "雷佳")
+        XCTAssertNotNil(NetEaseLyrics.fallbackMatchRank(title: "人世间", artist: "雷佳", track: track))
+        XCTAssertNotNil(NetEaseLyrics.fallbackMatchRank(title: "人世間（《人世間》電視劇主題曲）", artist: "雷佳", track: track))
+        XCTAssertNil(NetEaseLyrics.fallbackMatchRank(title: "人世间 (电视剧《吉鸿昌》主题曲)", artist: "雷佳", track: track))
+        XCTAssertNil(NetEaseLyrics.fallbackMatchRank(title: "人世间 (Live)", artist: "雷佳", track: track))
+        XCTAssertNil(NetEaseLyrics.fallbackMatchRank(title: "人世间", artist: "韩磊", track: track))
+        let live = NetEaseLyrics.Track(identity: .fields(title: "人世间 (电视剧《人世间》主题曲 Live)", artist: "雷佳"), album: "", duration: 253)
+        XCTAssertFalse(NetEaseLyrics.searchQueries(live).contains("人世间 雷佳"))
+    }
+}

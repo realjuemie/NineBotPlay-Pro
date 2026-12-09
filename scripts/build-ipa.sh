@@ -12,4 +12,4 @@ codesign --verify --deep --strict dist/Payload/NineRide.app
 (cd dist && shasum -a 256 NineBotPlay-Pro-0.6.15-resign.ipa > NineBotPlay-Pro-0.6.15-resign.ipa.sha256)
 # Corresponding source and relinkable object files for statically linked LGPL components.
 git archive --format=zip -o dist/NineRide-source.zip HEAD
-tar -czf dist/NineRide-relink-kit.tar.gz build/Build/Intermediates.noindex/NineRide.build/Release-iphoneos/NineRide.build/Objects-normal vendor/ffmpeg-iphoneos
+tar -czf dist/NineRide-relink-kit.tar.gz build/Build/Intermediates.noindex/NineRide.build/Release-iphoneos/NineRide.build/Objects-normal vendor/ffmpeg-iphoneos vendor/lyrics-iphoneos

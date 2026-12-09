@@ -99,3 +99,7 @@ GitHub Actions 默认使用官方 FFmpeg n7.1.1 构建 arm64 真机 IPA 并上�
 - [FFmpeg](https://github.com/FFmpeg/FFmpeg) 提供视频编解码，[BigInt](https://github.com/attaswift/BigInt) 提供协议需要的大整数运算。
 
 项目整合发行采用 AGPL-3.0，第三方组件沿用各自的许可证。公开发行包不含配件认证文件。
+
+### CarPlay 同步歌词备用源（开发）
+网易云漏配时，由 iPhone 直接搜索酷狗、QQ 音乐、汽水音乐及 AMLL；
+无需服务器和前端设置。见[内置库构建说明](tools/lyrics-helper-native/README.md)。

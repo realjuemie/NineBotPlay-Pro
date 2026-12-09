@@ -97,6 +97,9 @@ struct CarPlayCastView: View {
                 Text("本机 CarPlay")
             }
 
+            previewSection
+            vehicleIconSection
+
             lyricsSection
             wifiSection.disabled(session.isLocalCarPlayRunning)
 
@@ -116,9 +119,6 @@ struct CarPlayCastView: View {
                     }
                 }
             }.disabled(session.isLocalCarPlayRunning)
-
-            previewSection
-            vehicleIconSection
 
             Section {
                 DisclosureGroup("接收外部画面") {
