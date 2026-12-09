@@ -17,11 +17,21 @@ enum NetEaseLyrics {
 
     struct Song: Decodable {
         struct Name: Decodable { let name: String }
+        struct Original: Decodable {
+            let songId: Int64
+            let name: String
+            let artists: [Name]
+        }
         let id: Int64
         let name: String
         let artists: [Name]
         let album: Name?
         let duration: Double?
+        let original: Original?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, artists = "ar", album = "al", duration = "dt", original = "originSongSimpleData"
+        }
     }
 
     struct Recording {
@@ -47,27 +57,92 @@ enum NetEaseLyrics {
         let result: Result?
     }
 
+    private struct DetailResponse: Decodable {
+        let songs: [Song]
+    }
+
     private struct LyricResponse: Decodable {
         struct LRC: Decodable { let lyric: String? }
         let lrc: LRC?
     }
 
-    static func search(_ sample: Sample, hintedTitle: String, excluding: Set<Int64>) async -> [Recording] {
+    private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-        async let byLyric = searchSongs(sample.text, type: "1006", session: session)
-        async let byTitle = searchSongs(hintedTitle, type: "1", session: session)
+        configuration.timeoutIntervalForResource = 5
+        return URLSession(configuration: configuration)
+    }()
+
+    static func fetch(_ track: OnlineLyrics.Track) async -> Recording? {
+        let keywords = [track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " ")
+        let results = await searchSongs(keywords, type: "1", limit: 15)
+        let candidates = metadataCandidates(results, track: track)
+        if let match = await loadMatch(candidates) { return match }
+        guard !Task.isCancelled else { return nil }
+        // Some original recordings are only referenced by covers in search results.
+        let ids = Set(results.compactMap { song -> Int64? in
+            guard let original = song.original, original.songId > 0,
+                  matchesIdentity(title: original.name, artists: original.artists, track: track) else { return nil }
+            return original.songId
+        }).subtracting(candidates.map(\.id))
+        guard !ids.isEmpty, let detail: DetailResponse = await request("/song/detail", query: [
+            .init(name: "ids", value: ids.sorted().map { String($0) }.joined(separator: ","))
+        ]) else { return nil }
+        return await loadMatch(metadataCandidates(detail.songs, track: track))
+    }
+
+    static func metadataCandidates(_ songs: [Song], track: OnlineLyrics.Track) -> [Song] {
+        let matching = songs.filter { song in
+            guard song.id > 0, matchesIdentity(title: song.name, artists: song.artists, track: track) else { return false }
+            guard track.duration > 0 else { return true }
+            guard let duration = song.duration else { return false }
+            return abs(duration / 1_000 - Double(track.duration)) <= 3
+        }
+        guard !track.album.isEmpty else { return matching }
+        let sameAlbum = matching.filter { sameText($0.album?.name ?? "", track.album) }
+        if !sameAlbum.isEmpty { return sameAlbum }
+        return !track.artist.isEmpty && track.duration > 0 ? matching : []
+    }
+
+    private static func matchesIdentity(title: String, artists: [Song.Name], track: OnlineLyrics.Track) -> Bool {
+        guard sameText(title, track.title), !artists.isEmpty else { return false }
+        if track.artist.isEmpty { return true }
+        return ["/", " / ", ",", ", ", "、", " & "].contains { separator in
+            sameText(artists.map(\.name).joined(separator: separator), track.artist)
+        }
+    }
+
+    private static func sameText(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.trimmingCharacters(in: .whitespacesAndNewlines)
+            .compare(rhs.trimmingCharacters(in: .whitespacesAndNewlines),
+                     options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
+    }
+
+    private static func loadMatch(_ songs: [Song]) async -> Recording? {
+        var seen: Set<Int64> = []
+        let distinct = songs.filter { seen.insert($0.id).inserted }
+        guard !distinct.isEmpty, distinct.count <= 5 else { return nil }
+        let recordings = await loadRecordings(distinct).sorted { $0.song.id < $1.song.id }
+        guard recordings.count == distinct.count, let first = recordings.first,
+              recordings.dropFirst().allSatisfy({ equivalent($0, first) }) else { return nil }
+        return first
+    }
+
+    static func search(_ sample: Sample, hintedTitle: String, excluding: Set<Int64>) async -> [Recording] {
+        async let byLyric = searchSongs(sample.text, type: "1006", limit: 10)
+        async let byTitle = searchSongs(hintedTitle, type: "1", limit: 10)
         let (titleResults, lyricResults) = await (byTitle, byLyric)
         let named = titleResults.filter { key($0.name) == key(hintedTitle) }.prefix(5)
         var seen = excluding
         let songs = (Array(named) + lyricResults).filter { $0.id > 0 && seen.insert($0.id).inserted }.prefix(10)
+        return await loadRecordings(Array(songs))
+    }
+
+    private static func loadRecordings(_ songs: [Song]) async -> [Recording] {
         return await withTaskGroup(of: Recording?.self) { group in
             for song in songs {
-                group.addTask {
-                    guard let url = URL(string: "https://music.163.com/api/song/lyric?id=\(song.id)&lv=1"),
-                          let result: LyricResponse = await decode(URLRequest(url: url, timeoutInterval: 8), session: session),
+                group.addTaskUnlessCancelled {
+                    guard let result: LyricResponse = await request("/lyric", query: [.init(name: "id", value: String(song.id))]),
                           let raw = result.lrc?.lyric, let timeline = try? LyricTimeline.validated(raw) else { return nil }
                     return Recording(song: song, timeline: timeline)
                 }
@@ -78,16 +153,12 @@ enum NetEaseLyrics {
         }
     }
 
-    private static func searchSongs(_ text: String, type: String, session: URLSession) async -> [Song] {
-        guard !text.isEmpty, let url = URL(string: "https://music.163.com/api/search/get/web") else { return [] }
-        var form = URLComponents()
-        form.queryItems = [.init(name: "s", value: text), .init(name: "type", value: type),
-                           .init(name: "limit", value: "10"), .init(name: "offset", value: "0")]
-        var request = URLRequest(url: url, timeoutInterval: 8)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
-        let response: SearchResponse? = await decode(request, session: session)
+    private static func searchSongs(_ text: String, type: String, limit: Int) async -> [Song] {
+        guard !text.isEmpty else { return [] }
+        let response: SearchResponse? = await request("/cloudsearch", query: [
+            .init(name: "keywords", value: text), .init(name: "type", value: type),
+            .init(name: "limit", value: String(limit))
+        ])
         return response?.result?.songs ?? []
     }
 
@@ -132,9 +203,15 @@ enum NetEaseLyrics {
         return String(String.UnicodeScalarView(normalized.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }))
     }
 
-    private static func decode<Value: Decodable>(_ request: URLRequest, session: URLSession) async -> Value? {
-        var request = request
-        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+    private static func request<Value: Decodable>(_ path: String, query: [URLQueryItem]) async -> Value? {
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = "ncmapi.bixygames.com"
+        url.path = path
+        url.queryItems = query
+        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard !Task.isCancelled, let endpoint = url.url else { return nil }
+        var request = URLRequest(url: endpoint, timeoutInterval: 4)
         request.setValue("NineBotPlay Pro (https://github.com/realjuemie/NineBotPlay-Pro)", forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await session.data(for: request),
               let response = response as? HTTPURLResponse, response.statusCode == 200, data.count < 512 * 1024 else { return nil }

@@ -72,7 +72,31 @@ struct CarPlayLyricLines: Equatable {
     private var observesCarPlayCaption = false
     private var carPlayLyricQuery: OnlineLyrics.Track?
     private var carPlayLyricTask: Task<Void, Never>?
-    private var carPlayTimeline: LyricTimeline?
+    private enum CarPlayLyricMatch {
+        case netEase(NetEaseLyrics.Recording)
+        case lrclib(LyricTimeline)
+
+        var timeline: LyricTimeline {
+            switch self {
+            case .netEase(let recording): return recording.timeline
+            case .lrclib(let timeline): return timeline
+            }
+        }
+
+        var song: NetEaseLyrics.Song? {
+            if case .netEase(let recording) = self { return recording.song }
+            return nil
+        }
+
+        var status: String {
+            switch self {
+            case .netEase: return "已匹配网易云同步歌词"
+            case .lrclib: return "已匹配 LRCLIB 同步歌词"
+            }
+        }
+    }
+
+    private var carPlayLyricMatch: CarPlayLyricMatch?
     private var carPlayTrackRevision: Int?
     private var netEaseTask: Task<Void, Never>?
     private var netEaseSamples: [NetEaseLyrics.Sample] = []
@@ -262,7 +286,7 @@ struct CarPlayLyricLines: Equatable {
         }
         let title = carPlayTitleIsLyric && !info.artist.isEmpty ? info.artist : info.title
         let artist = carPlayTitleIsLyric ? "" : info.artist
-        let matchedSong = carPlayTimeline == nil ? netEaseRecording?.song : nil
+        let matchedSong = carPlayLyricMatch?.song ?? netEaseRecording?.song
         let displayedTitle = matchedSong?.name ?? (title.isEmpty ? "CarPlay 音乐" : title)
         let line = carPlayTitleIsLyric ? info.rollingLyric ?? "" : ""
         let coverTrack = carPlayCoverTrack
@@ -323,22 +347,24 @@ struct CarPlayLyricLines: Equatable {
         let query = canQuery ? OnlineLyrics.Track(title: title, artist: artist, album: info.album, duration: duration) : nil
         setCarPlayLyricQuery(query)
         let position = info.hasPlaybackPosition ? info.position(at: ProcessInfo.processInfo.systemUptime) : nil
-        if carPlayTitleIsLyric, let lyric = info.rollingLyric {
+        if carPlayTitleIsLyric, carPlayLyricMatch == nil, let lyric = info.rollingLyric {
             updateNetEase(from: lyric, position: position, title: title, album: info.album)
         } else if !carPlayTitleIsLyric {
             resetNetEase()
         }
-        guard let timeline = carPlayTimeline ?? netEaseRecording?.timeline else {
-            if carPlayLyricTask != nil { status = "正在匹配 LRCLIB 同步歌词" }
+        let match = carPlayLyricMatch ?? netEaseRecording.map { CarPlayLyricMatch.netEase($0) }
+        guard let match else {
+            if carPlayLyricTask != nil { status = "正在按曲目信息匹配同步歌词" }
             else if netEaseTask != nil { status = "正在通过歌词片段匹配网易云音乐" }
             else if !netEaseSamples.isEmpty { status = "等待更多歌词核对曲目" }
+            else if query != nil { status = "未找到可确认匹配的同步歌词" }
             else { status = "等待可匹配的曲目信息或歌词" }
             return
         }
         guard let position else { status = "已匹配同步歌词，等待播放进度"; return }
-        let lyrics = timeline.lyrics(at: position, paginateCurrent: false)
+        let lyrics = match.timeline.lyrics(at: position, paginateCurrent: false)
         lines = CarPlayLyricLines(current: lyrics.current, next: lyrics.next)
-        status = carPlayTimeline != nil ? "已匹配 LRCLIB 同步歌词" : "已匹配网易云同步歌词"
+        status = match.status
     }
 
     private func resetNetEase() {
@@ -371,7 +397,7 @@ struct CarPlayLyricLines: Equatable {
                 resolveNetEase(title: title, album: album)
             }
         }
-        guard carPlayTimeline == nil, carPlayLyricTask == nil, netEaseRecording == nil, netEaseTask == nil,
+        guard carPlayLyricTask == nil, netEaseRecording == nil, netEaseTask == nil,
               netEaseSearches.count < 3,
               let sample = netEaseSamples.last(where: { !netEaseSearches.contains($0.key) }) else { return }
         let hintedTitle = netEaseSearches.isEmpty ? title : ""
@@ -397,14 +423,23 @@ struct CarPlayLyricLines: Equatable {
         carPlayLyricTask?.cancel()
         carPlayLyricTask = nil
         carPlayLyricQuery = query
-        carPlayTimeline = nil
+        carPlayLyricMatch = nil
         guard let query else { return }
         carPlayLyricTask = Task { [weak self] in
-            // CarPlay can send the title, album and duration in separate updates.
-            guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
-            let timeline = await OnlineLyrics.fetchCarPlay(query)
+            let match: CarPlayLyricMatch? = await withTaskGroup(of: CarPlayLyricMatch?.self) { group in
+                group.addTask { await NetEaseLyrics.fetch(query).map { .netEase($0) } }
+                group.addTask { await OnlineLyrics.fetchCarPlay(query).map { .lrclib($0) } }
+                for await result in group {
+                    if let result {
+                        group.cancelAll()
+                        return result
+                    }
+                }
+                return nil
+            }
             guard let self, !Task.isCancelled, self.carPlayLyricQuery == query else { return }
-            self.carPlayTimeline = timeline
+            if match != nil { self.resetNetEase() }
+            self.carPlayLyricMatch = match
             self.carPlayLyricTask = nil
             self.refresh()
         }
