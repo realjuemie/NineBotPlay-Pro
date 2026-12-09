@@ -1,0 +1,111 @@
+name: Publish public v0.6.15
+on:
+  push:
+    branches: [release/public-v0.6.15]
+permissions: {}
+concurrency:
+  group: public-release-v0.6.15
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'realjuemie/NineBotPlay-Pro' && !github.event.repository.private
+    runs-on: xcode-27
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c15c287b9b4a100786f20d79216d6549e53711de
+          persist-credentials: false
+      - run: brew install xcodegen
+      - uses: actions/cache@v4
+        with:
+          path: vendor/ffmpeg-iphoneos
+          key: ffmpeg-7.1.1-arm64-ios17-v2-codecs
+      - run: bash scripts/build-ffmpeg.sh
+      - run: bash scripts/build-ipa.sh
+      - name: Verify exact version, checksums and public assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          shasum -a 256 -c NineBotPlay-Pro-0.6.15-resign.ipa.sha256
+          python3 - <<'PY'
+          import pathlib, plistlib, tarfile, zipfile
+          def public(names):
+              for name in names:
+                  parts = name.lower().split('/')
+                  forbidden = {'accessoryidentity', 'leaf.cer', 'certificate.p7b'}
+                  if forbidden.intersection(parts) or any(p.endswith('.x963') for p in parts):
+                      raise SystemExit('Refusing to publish credential material')
+          with zipfile.ZipFile('NineBotPlay-Pro-0.6.15-resign.ipa') as z:
+              assert z.testzip() is None
+              public(z.namelist())
+              info = plistlib.loads(z.read('Payload/NineRide.app/Info.plist'))
+              assert info['CFBundleShortVersionString'] == '0.6.15'
+              assert info['CFBundleVersion'] == '29'
+          with zipfile.ZipFile('NineRide-source.zip') as z:
+              assert z.testzip() is None
+              public(z.namelist())
+          for p in ['NineRide-relink-kit.tar.gz','FFmpeg-n7.1.1-source.tar.gz']:
+              with tarfile.open(p) as t:
+                  public(t.getnames())
+          assert pathlib.Path('FFmpeg-LICENSE.txt').stat().st_size > 0
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NineBotPlay-Pro-v0.6.15-public
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            dist/NineBotPlay-Pro-0.6.15-resign.ipa
+            dist/NineBotPlay-Pro-0.6.15-resign.ipa.sha256
+            dist/NineRide-source.zip
+            dist/NineRide-relink-kit.tar.gz
+            dist/FFmpeg-LICENSE.txt
+            dist/FFmpeg-n7.1.1-source.tar.gz
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NineBotPlay-Pro-v0.6.15-public
+          path: verified
+      - name: Publish after GitHub has verified all six uploaded assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          tag=v0.6.15
+          target=c15c287b9b4a100786f20d79216d6549e53711de
+          main=$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)
+          [[ "$main" == 'b11b0e99fdea60c14ca99be1e618ac17c9b70105' || "$main" == "$target" ]]
+          existing=$(gh api "repos/$repo/releases?per_page=30" --jq '.[] | select(.tag_name=="v0.6.15") | .id')
+          [[ -z "$existing" ]] || { echo 'Release already exists; refusing to overwrite it'; exit 1; }
+          assets=(NineBotPlay-Pro-0.6.15-resign.ipa NineBotPlay-Pro-0.6.15-resign.ipa.sha256 NineRide-source.zip NineRide-relink-kit.tar.gz FFmpeg-LICENSE.txt FFmpeg-n7.1.1-source.tar.gz)
+          cd verified
+          sha256sum -c "${assets[1]}"
+          for f in "${assets[@]}"; do [[ -s "$f" ]]; done
+          cat > /tmp/release-notes.md <<'EOF'
+          - 改进 CarPlay 歌词搜索：先搜完整歌名，找不到可用歌词时再尝试去掉英文译名。继续区分现场版、翻唱和不同录音。
+          - 汽水音乐滚动歌词与歌名、歌手分开显示。
+          - CarPlay 配件认证改用独立文件选择器，并显示导入结果。
+          
+          公开 IPA 不含配件认证文件，安装前需重签。请下载同一发布下的 IPA 和 SHA-256 文件。
+          EOF
+          gh release create "$tag" "${assets[@]}" --repo "$repo" --target "$target" --title "NineBotPlay Pro 0.6.15" --notes-file /tmp/release-notes.md --draft
+          id=$(gh api "repos/$repo/releases?per_page=30" --jq '.[] | select(.tag_name=="v0.6.15" and .draft) | .id')
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api "repos/$repo/releases/$id/assets" > /tmp/release-assets.json
+          jq -e 'length==6' /tmp/release-assets.json >/dev/null
+          for f in "${assets[@]}"; do
+            digest="sha256:$(sha256sum "$f" | cut -d' ' -f1)"
+            jq -e --arg n "$f" --arg d "$digest" 'any(.[]; .name==$n and .digest==$d and .state=="uploaded")' /tmp/release-assets.json >/dev/null
+          done
+          gh release edit "$tag" --repo "$repo" --draft=false --latest
