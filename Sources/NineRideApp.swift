@@ -181,7 +181,7 @@ struct HomeView: View {
                 previewCard
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("8 种构图，自由定义").font(.headline)
+                        Text("\(DialTheme.allCases.count) 种构图，自由定义").font(.headline)
                         Text("横向滑动选择 · 每套单独保存内容").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -329,7 +329,7 @@ struct HomeView: View {
         NavigationStack {
             List {
                 Section("你的设备") { Text("MZ MIX 2024 · 仪表 1.5.6"); Text("240 × 320 · 已收到实车配对和出画反馈") }
-                Section("自由定义") { Text("8 套不同布局，主内容任选，副内容最多 3 项。配置按主题保存，手机预览和投屏使用同一渲染器。"); Text("手机电量和车辆电量是不同的数据源。车辆电量、总线电压和电机功率通过蓝牙读取，无有效回复时显示 —。") }
+                Section("自由定义") { Text("\(DialTheme.allCases.count) 套不同布局，主内容任选，副内容最多 3 项。配置按主题保存，手机预览和投屏使用同一渲染器。"); Text("手机电量和车辆电量是不同的数据源。车辆电量、总线电压和电机功率通过蓝牙读取，无有效回复时显示 —。") }
                 Section("当前限制") { Text("MZ MIX 2024 / 1.5.6 已有实车出画反馈。锁屏效果取决于系统和安装容器的后台能力。强制退出 App 会结束投屏。"); Text("LiveContainer 提示数据文件夹未创建时，请在应用设置的容器中创建数据文件夹并设为默认。") }
             }.navigationTitle("关于NineBotPlay Pro").toolbar { Button("完成") { showInfo = false } }
         }

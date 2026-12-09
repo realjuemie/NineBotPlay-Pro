@@ -75,7 +75,7 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(RideTelemetry.validDistance(from: start, to: fix(120.0001, seconds: 2, speed: 0)), 0)
         XCTAssertEqual(RideTelemetry.validDistance(from: start, to: fix(120.0001, seconds: 2, accuracy: 50)), 0)
     }
-    @MainActor func testEightDistinctRenderersAndAllPrimaryFields() throws {
+    @MainActor func testDistinctRenderersAndAllPrimaryFields() throws {
         var pictures = Set<Data>()
         for theme in DialTheme.allCases {
             let renderer = ImageRenderer(content: DialView(configuration: .preset(theme), snapshot: .sample))
@@ -90,6 +90,16 @@ final class DashboardTests: XCTestCase {
                 XCTAssertNotNil(alternate.uiImage)
             }
         }
-        XCTAssertEqual(pictures.count, 8)
+        XCTAssertEqual(pictures.count, DialTheme.allCases.count)
+    }
+    func testHighContrastThemeKeysAndPresetsRoundTrip() throws {
+        let keys = ["roadSign", "nightRail", "splitFlapBoard"]
+        for key in keys {
+            let theme = try XCTUnwrap(DialTheme(rawValue: key))
+            let config = DialConfiguration.preset(theme)
+            XCTAssertEqual(config.theme, theme)
+            XCTAssertEqual(config, config.normalized())
+            XCTAssertEqual(try JSONDecoder().decode(DialConfiguration.self, from: JSONEncoder().encode(config)), config)
+        }
     }
 }

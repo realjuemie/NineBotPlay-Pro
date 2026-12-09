@@ -3,17 +3,20 @@ import SwiftUI
 
 enum DialTheme: String, Codable, CaseIterable, Identifiable {
     case pulse, track, cockpit, split, matrix, flip, analog, terminal
+    case roadSign, nightRail, splitFlapBoard
     var id: String { rawValue }
     var title: String { switch self {
         case .pulse: return "电光引擎"; case .track: return "极速斜切"
         case .cockpit: return "战机座舱"; case .split: return "双区核心"
         case .matrix: return "数据矩阵"; case .flip: return "午夜翻页"
+        case .roadSign: return "白昼路牌"; case .nightRail: return "夜航刻度"; case .splitFlapBoard: return "黑白站牌"
         case .analog: return "机械指针"; case .terminal: return "赛博终端"
     } }
     var subtitle: String { switch self {
         case .pulse: return "环形能量 · 中央焦点"; case .track: return "斜切色块 · 横向刻度"
         case .cockpit: return "准星框线 · 双侧信息"; case .split: return "上下分区 · 双重焦点"
         case .matrix: return "四格信息 · 均衡阅读"; case .flip: return "翻页面板 · 超大字符"
+        case .roadSign: return "白底黑字 · 大字路牌"; case .nightRail: return "黑底粗字 · 阶梯量尺"; case .splitFlapBoard: return "反白条目 · 双区速读"
         case .analog: return "机械刻度 · 实时指针"; case .terminal: return "终端列表 · 紧凑数据"
     } }
 }
@@ -71,6 +74,9 @@ struct DialConfiguration: Codable, Equatable {
     var customText = "自由骑行"
     static func preset(_ theme: DialTheme) -> Self {
         switch theme {
+        case .roadSign: return Self(theme: theme, accent: .amber, primary: .speed, secondary: [.trip, .clock])
+        case .nightRail: return Self(theme: theme, accent: .ice, primary: .speed, secondary: [.clock, .vehicleBattery])
+        case .splitFlapBoard: return Self(theme: theme, accent: .mint, primary: .clock, secondary: [.speed, .trip])
         case .pulse: return Self(theme: theme, accent: .mint, primary: .speed, secondary: [.trip, .phoneBattery])
         case .track: return Self(theme: theme, accent: .amber, primary: .speed, secondary: [.duration, .trip])
         case .cockpit: return Self(theme: theme, accent: .ice, primary: .speed, secondary: [.heading, .altitude, .clock])

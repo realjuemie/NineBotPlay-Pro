@@ -32,6 +32,7 @@ struct DialView: View {
     }
     @ViewBuilder private var layout: some View {
         switch c.theme {
+        case .roadSign, .nightRail, .splitFlapBoard: contrastLayout
         case .pulse: pulse
         case .track: track
         case .cockpit: cockpit
@@ -63,6 +64,57 @@ struct DialView: View {
     private var extras: some View {
         HStack(spacing: 8) { ForEach(c.secondary) { field in small(field) } }
             .frame(height: c.secondary.isEmpty ? 0 : 50)
+    }
+    // Keep every value, unit and label neutral; the accent never carries information alone.
+    private var contrastLayout: some View {
+        let day = c.theme == .roadSign
+        let board = c.theme == .splitFlapBoard
+        let ink: Color = day ? .black : .white
+        return VStack(spacing: 5) {
+            if board {
+                HStack(spacing: 5) {
+                    Rectangle().fill(color).frame(width: 12)
+                    if c.showLabels { Text(c.primary.title).font(.system(size: 18, weight: .heavy)) }
+                    Spacer()
+                    Text(c.primary.unit).font(.system(size: 17, weight: .bold))
+                }.padding(.horizontal, 6).frame(height: 32).foregroundStyle(.black).background(.white)
+            }
+            HStack(spacing: 5) {
+                if c.theme == .nightRail, let progress = snapshot.progress(c.primary) {
+                    VStack(spacing: 4) {
+                        ForEach((0..<8).reversed(), id: \.self) { index in
+                            Rectangle().fill(Double(index) < ceil(progress * 8) ? color : .black)
+                                .overlay(Rectangle().strokeBorder(.white, lineWidth: 2))
+                        }
+                    }.frame(width: 15).padding(.vertical, 4)
+                }
+                VStack(spacing: 1) {
+                    if !board && c.showLabels { Text(c.primary.title).font(.system(size: 17, weight: .heavy)) }
+                    Text(value(c.primary))
+                        .font(.system(size: c.primary == .custom ? 30 : 94, weight: .black, design: board ? .monospaced : .rounded))
+                        .monospacedDigit().lineLimit(c.primary == .custom ? 2 : 1).minimumScaleFactor(0.34)
+                    if !board && !c.primary.unit.isEmpty { Text(c.primary.unit).font(.system(size: 17, weight: .heavy)) }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }.padding(.horizontal, 4).foregroundStyle(ink)
+            if day {
+                HStack(spacing: 0) {
+                    Rectangle().fill(.black)
+                    Rectangle().fill(color).frame(width: 26)
+                }.frame(height: 6)
+            }
+            ForEach(c.secondary) { field in
+                HStack(spacing: 4) {
+                    if board { Rectangle().fill(.black).frame(width: 5) }
+                    if c.showLabels { Text(field.title).font(.system(size: 15, weight: .heavy)).lineLimit(1) }
+                    Spacer(minLength: 1)
+                    Text(value(field)).font(.system(size: field == .custom ? 16 : 24, weight: .black, design: .rounded))
+                        .monospacedDigit().lineLimit(field == .custom ? 2 : 1).minimumScaleFactor(0.55)
+                    if !field.unit.isEmpty { Text(field.unit).font(.system(size: 14, weight: .bold)) }
+                }.padding(.horizontal, 5).frame(height: 34)
+                    .foregroundStyle(board ? Color.black : ink)
+                    .background(board || day ? Color.white : Color.black)
+            }
+        }.padding(5).background(day ? Color.white : Color.black)
     }
     private var pulse: some View {
         VStack(spacing: 8) {
