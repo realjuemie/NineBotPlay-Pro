@@ -14,11 +14,11 @@ final class NetEaseLyricsTests: XCTestCase {
         ]
         """.utf8)
         let songs = try JSONDecoder().decode([NetEaseLyrics.Song].self, from: data)
-        let track = OnlineLyrics.Track(title: "江南", artist: "林俊杰", album: "第二天堂", duration: 268)
+        let track = NetEaseLyrics.Track(title: "江南", artist: "林俊杰", album: "第二天堂", duration: 268)
         XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: track).map(\.id), [3])
-        let withoutAlbum = OnlineLyrics.Track(title: "江南", artist: "林俊杰", album: "", duration: 268)
+        let withoutAlbum = NetEaseLyrics.Track(title: "江南", artist: "林俊杰", album: "", duration: 268)
         XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: withoutAlbum).map(\.id), [3, 5])
-        let withoutArtist = OnlineLyrics.Track(title: "江南", artist: "", album: "未知专辑", duration: 268)
+        let withoutArtist = NetEaseLyrics.Track(title: "江南", artist: "", album: "未知专辑", duration: 268)
         XCTAssertTrue(NetEaseLyrics.metadataCandidates(songs, track: withoutArtist).isEmpty)
     }
 }

@@ -39,28 +39,6 @@ enum OnlineLyrics {
         return Match(timeline: timeline, plain: String(plain.prefix(120)))
     }
 
-    static func fetchCarPlay(_ track: Track) async -> LyricTimeline? {
-        guard !track.title.isEmpty else { return nil }
-        if track.duration > 0, !track.artist.isEmpty { return await fetch(track)?.timeline }
-        if track.duration == 0, track.artist.isEmpty, track.album.isEmpty { return nil }
-        var query = [URLQueryItem(name: "track_name", value: track.title)]
-        if !track.artist.isEmpty { query.append(.init(name: "artist_name", value: track.artist)) }
-        if !track.album.isEmpty { query.append(.init(name: "album_name", value: track.album)) }
-        guard let results: [Result] = await request("/api/search", query: query) else {
-            return nil
-        }
-        let candidates = results.filter { matches($0, track) }
-        guard let first = candidates.first, !first.artistName.isEmpty,
-              candidates.allSatisfy({ matches($0.artistName, first.artistName) }) else { return nil }
-        let ranked = candidates.sorted { abs($0.duration - Double(track.duration)) < abs($1.duration - Double(track.duration)) }
-        let timelines = ranked.filter { !$0.instrumental }.compactMap { result in
-            result.syncedLyrics.flatMap { try? LyricTimeline.validated($0) }
-        }
-        guard let firstTimeline = timelines.first else { return nil }
-        if track.duration == 0 && !timelines.allSatisfy({ $0 == firstTimeline }) { return nil }
-        return firstTimeline
-    }
-
     private static func request<Response: Decodable>(_ path: String, query: [URLQueryItem]) async -> Response? {
         var url = URLComponents()
         url.scheme = "https"

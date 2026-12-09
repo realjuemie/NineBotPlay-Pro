@@ -154,7 +154,7 @@ struct CarPlayLyricOptions: View {
         Toggle("自动匹配同步歌词", isOn: $phone.usesCarPlayOnlineLyrics)
         Toggle("歌名栏显示滚动歌词", isOn: $phone.carPlayTitleIsLyric)
         if phone.usesCarPlayOnlineLyrics {
-            Text("收到曲目信息后并行查询网易云和 LRCLIB，按播放进度显示当前句和下一句。开启「歌名栏显示滚动歌词」时，也可用歌词片段补充匹配。")
+            Text("用曲目的歌手和歌名查询网易云。匹配成功后按播放进度显示当前句和下一句。滚动歌词模式下，未匹配时显示 CarPlay 发送的单行歌词。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
