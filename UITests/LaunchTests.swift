@@ -41,7 +41,9 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(carPlay.isHittable)
         carPlay.tap()
         XCTAssertTrue(app.navigationBars["CarPlay"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.textFields["carPlayWiFiName"].exists)
+        let wifi = app.textFields["carPlayWiFiName"]
+        for _ in 0..<6 { if wifi.exists { break }; app.swipeUp() }
+        XCTAssertTrue(wifi.exists)
         let home = dockButton(in: app, title: "首页", fallback: "homeDock")
         let carPlayCenter = carPlay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let connectionCenter = link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -52,7 +54,8 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["NineBotPlay Pro"].waitForExistence(timeout: 5))
         homeCenter.press(forDuration: 0.55, thenDragTo: carPlayCenter)
         XCTAssertTrue(app.navigationBars["CarPlay"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.textFields["carPlayWiFiName"].exists)
+        for _ in 0..<6 { if wifi.exists { break }; app.swipeUp() }
+        XCTAssertTrue(wifi.exists)
         home.tap()
         XCTAssertTrue(app.navigationBars["NineBotPlay Pro"].waitForExistence(timeout: 5))
     }

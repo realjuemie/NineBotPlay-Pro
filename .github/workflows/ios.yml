@@ -1,7 +1,7 @@
 name: Build IPA
 on:
   push:
-    branches: [test/lyrics-native-fuzzy]
+    branches: [test/carplay-layout]
   workflow_dispatch:
     inputs:
       run_simulator_tests:
@@ -41,7 +41,7 @@ jobs:
       - name: Upload device IPA and corresponding source
         uses: actions/upload-artifact@v4
         with:
-          name: NineBotPlay-Pro-LyricsFuzzy-ipa
+          name: NineBotPlay-Pro-CarPlayLayout-ipa
           path: |
             dist/*.ipa
             dist/*.sha256
