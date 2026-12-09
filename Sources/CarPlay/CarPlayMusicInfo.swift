@@ -56,7 +56,14 @@ struct CarPlayMusicInfo {
     private var elapsed: Double = 0
     private var sampledAt: TimeInterval = 0
 
+    var qishuiMetadata: QishuiCarPlayMetadata? {
+        QishuiCarPlayMetadata.parse(app: app, label: artist)
+    }
+
     var rollingLyric: String? {
+        if let metadata = qishuiMetadata {
+            return title == artist ? nil : metadata.lyric(from: title)
+        }
         guard !title.isEmpty, title != artist else { return nil }
         return title
     }
