@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import CryptoKit
 
@@ -29,6 +30,8 @@ struct CarPlayCastView: View {
     @State private var importStatus = "尚未导入"
     @State private var hasIdentity = false
     @State private var importing = false
+    @State private var identityImportNotice: String?
+    @State private var showsIdentityImportNotice = false
     @State private var confirmRemoval = false
     @State private var selectedVehicleID: UUID?
     @State private var importingBrowserRoot = false
@@ -102,7 +105,10 @@ struct CarPlayCastView: View {
                     Label(importStatus, systemImage: hasIdentity ? "checkmark.shield" : "exclamationmark.shield")
                         .font(.subheadline)
                 } else {
-                    Button(hasIdentity ? "更换认证文件" : "导入认证文件", systemImage: "lock.shield") { importing = true }
+                    Button(hasIdentity ? "更换认证文件" : "导入认证文件", systemImage: "lock.shield") {
+                        identityImportNotice = nil
+                        importing = true
+                    }
                         .accessibilityIdentifier("importCarPlayIdentity")
                     Text(importStatus).font(.footnote).foregroundStyle(.secondary)
                     if hasIdentity {
@@ -189,21 +195,48 @@ struct CarPlayCastView: View {
             phoneMusic.setCarPlayCover(data, for: track)
             coverPhoto = nil
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            do {
-                try CarPlayIdentityVault.importFiles(result.get())
-                refreshIdentity()
-            } catch let error as CarPlayIdentityVault.VaultError {
-                importStatus = error.localizedDescription
-            } catch {
-                importStatus = "无法从文件 App 读取认证文件"
+        .sheet(isPresented: $importing, onDismiss: {
+            if identityImportNotice == nil {
+                identityImportNotice = "没有收到文件。请在「我的 iPhone」中一次选齐三个认证文件后重试。"
             }
+            showsIdentityImportNotice = true
+        }) {
+            CarPlayIdentityDocumentPicker(
+                onPick: { urls in
+                    importIdentity(urls)
+                    importing = false
+                },
+                onCancel: {
+                    identityImportNotice = "未选择文件，现有认证没有改变。"
+                    importing = false
+                }
+            )
+            .interactiveDismissDisabled()
+        }
+        .alert("配件认证导入结果", isPresented: $showsIdentityImportNotice) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(identityImportNotice ?? "")
         }
         .confirmationDialog("移除本机配件认证？", isPresented: $confirmRemoval, titleVisibility: .visible) {
             Button("移除", role: .destructive) {
                 do { try CarPlayIdentityVault.remove(); refreshIdentity() }
                 catch { importStatus = "无法删除本机认证记录" }
             }
+        }
+    }
+
+    private func importIdentity(_ urls: [URL]) {
+        do {
+            try CarPlayIdentityVault.importFiles(urls)
+            refreshIdentity()
+            identityImportNotice = hasIdentity ? "导入成功，认证资料已保存在本机钥匙串。" : importStatus
+        } catch let error as CarPlayIdentityVault.VaultError {
+            importStatus = error.localizedDescription
+            identityImportNotice = importStatus
+        } catch {
+            importStatus = "无法读取认证文件。请先将三个文件下载到「我的 iPhone」，再重新选择。"
+            identityImportNotice = importStatus
         }
     }
 
