@@ -1,8 +1,8 @@
 import Foundation
 
 enum NetEaseLyrics {
-    struct Track: Equatable {
-        enum Identity: Equatable {
+    struct Track: Equatable, Sendable {
+        enum Identity: Equatable, Sendable {
             case label(String)
             case fields(title: String, artist: String)
 
@@ -287,6 +287,47 @@ enum NetEaseLyrics {
         return ranked.sorted { a, b in
             (a.0, a.1, a.3, a.2) < (b.0, b.1, b.3, b.2)
         }.map { $0.4 }
+    }
+
+    struct FallbackIdentity: Encodable {
+        let title: String
+        let artist: String
+        let translatedBase: String?
+    }
+
+    static func fallbackIdentities(_ track: Track) -> [FallbackIdentity] {
+        let fields: [(String, String)]
+        switch track.identity {
+        case .fields(let title, let artist):
+            fields = [(title, artist)]
+        case .label(let label):
+            if let display = displayFields(for: label) {
+                fields = [(display.title, display.artist)]
+            } else if let (left, right) = labelParts(label) {
+                fields = [(left, right), (right, left)]
+            } else {
+                return []
+            }
+        }
+        return fields.compactMap { rawTitle, rawArtist in
+            let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let artist = rawArtist.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (1...100).contains(title.count), (1...100).contains(artist.count),
+                  title.rangeOfCharacter(from: .controlCharacters) == nil,
+                  artist.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            return FallbackIdentity(title: title, artist: artist, translatedBase: translatedSubtitleBase(title))
+        }
+    }
+
+    // A backup source must confirm both the title and the credited artist.
+    static func fallbackMatchRank(title: String, artist: String, track: Track) -> Int? {
+        guard track.identity.includesArtist, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let credits = [Song.Name(name: artist)]
+        if matchesIdentity(title: title, artists: credits, track: track, ignoreFormatting: false) { return 0 }
+        if matchesIdentity(title: title, artists: credits, track: track, ignoreFormatting: true) { return 1 }
+        return matchesIdentity(title: title, artists: credits, track: track, ignoreFormatting: true,
+                               allowTranslatedSubtitle: true) ? 2 : nil
     }
 
     private static func matchesIdentity(title: String, artists: [Song.Name], track: Track, ignoreFormatting: Bool, allowTranslatedSubtitle: Bool = false) -> Bool {

@@ -73,6 +73,8 @@ struct CarPlayLyricLines: Equatable {
     private var netEaseQuery: NetEaseLyrics.Track?
     private var netEaseTask: Task<Void, Never>?
     private var netEaseMatch: NetEaseLyrics.Recording?
+    private var carPlayFallbackTask: Task<Void, Never>?
+    private var carPlayFallbackTimeline: LyricTimeline?
     private var carPlayTrackRevision: Int?
     private var manualLyrics: (track: String, timeline: LyricTimeline)?
     private var lyricTask: Task<Void, Never>?
@@ -351,23 +353,26 @@ struct CarPlayLyricLines: Equatable {
         let query = identity.map { NetEaseLyrics.Track(identity: $0, album: info.album, duration: duration, includeLyrics: wantsLyrics) }
         setNetEaseQuery(query)
         guard wantsLyrics else { return }
-        guard let timeline = netEaseMatch?.timeline else {
-            if netEaseTask != nil { status = "正在查询网易云同步歌词" }
-            else if query != nil { status = "网易云未匹配到同步歌词" }
+        guard let timeline = netEaseMatch?.timeline ?? carPlayFallbackTimeline else {
+            if netEaseTask != nil || carPlayFallbackTask != nil { status = "正在查找同步歌词" }
+            else if query != nil { status = "未匹配到同步歌词" }
             else { status = "等待可匹配的曲目信息" }
             return
         }
-        guard info.hasPlaybackPosition else { status = "已匹配网易云歌词，等待播放进度"; return }
+        guard info.hasPlaybackPosition else { status = "已匹配同步歌词，等待播放进度"; return }
         let position = info.position(at: ProcessInfo.processInfo.systemUptime)
         let lyrics = timeline.lyrics(at: position, paginateCurrent: false)
         lines = CarPlayLyricLines(current: lyrics.current, next: lyrics.next)
-        status = "已匹配网易云同步歌词"
+        status = "已匹配同步歌词"
     }
 
     private func setNetEaseQuery(_ query: NetEaseLyrics.Track?) {
         guard netEaseQuery != query else { return }
         netEaseTask?.cancel()
         netEaseTask = nil
+        carPlayFallbackTask?.cancel()
+        carPlayFallbackTask = nil
+        carPlayFallbackTimeline = nil
         netEaseQuery = query
         netEaseMatch = nil
         guard let query else { return }
@@ -376,6 +381,15 @@ struct CarPlayLyricLines: Equatable {
             guard let self, !Task.isCancelled, self.netEaseQuery == query else { return }
             self.netEaseMatch = match
             self.netEaseTask = nil
+            if query.includeLyrics, match?.timeline == nil {
+                self.carPlayFallbackTask = Task { [weak self] in
+                    let timeline = await CarPlayLyricsFallback.fetch(query)
+                    guard let self, !Task.isCancelled, self.netEaseQuery == query else { return }
+                    self.carPlayFallbackTimeline = timeline
+                    self.carPlayFallbackTask = nil
+                    self.refresh()
+                }
+            }
             self.refresh()
         }
     }

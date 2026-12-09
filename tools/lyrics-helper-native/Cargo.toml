@@ -1,0 +1,16 @@
+[package]
+name = "ninebotplay-lyrics-native"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+serde_json = "1"
+lyrics-helper = { git = "https://github.com/ChouChiu/Lyrics-Helper", rev = "d492c8989198e14bed86692d49f86cf581383da5" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+unicode-normalization = "0.1"

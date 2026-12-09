@@ -14,3 +14,12 @@ attributions are included in Licenses/CarWithin-THIRD_PARTY_NOTICES.txt.
 BigInt sources are included under the MIT license in Licenses/BigInt-LICENSE.md.
 Accessory credentials are user-supplied. The source and CI artifacts ship
 without accessory credentials.
+
+The optional CarPlay lyric fallback adapts the KuGou lyric search/download
+flow from Lyrics-Helper, by ChouChiu and contributors, under Apache-2.0.
+The Swift implementation uses HTTPS and verifies candidate metadata before
+fetching line-timed LRC; the direct Swift adapter does not use Rust.
+Source: https://github.com/ChouChiu/Lyrics-Helper/tree/d492c8989198e14bed86692d49f86cf581383da5
+License: Licenses/Lyrics-Helper-LICENSE.txt.
+The iOS application also statically links the pinned Rust Lyrics-Helper
+dependency to query QQ Music, Soda Music and AMLL TTML DB on device.

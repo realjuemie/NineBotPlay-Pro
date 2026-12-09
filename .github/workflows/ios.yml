@@ -1,5 +1,7 @@
 name: Build IPA
 on:
+  push:
+    branches: [test/lyrics-native-ios]
   workflow_dispatch:
     inputs:
       run_simulator_tests:
@@ -29,12 +31,17 @@ jobs:
         env:
           FFMPEG_SIMULATOR: ${{ inputs.run_simulator_tests || inputs.capture_dock_video }}
         run: bash scripts/build-ffmpeg.sh
+      - name: Build on-device Lyrics-Helper
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.100.1
+          bash scripts/build-lyrics-native.sh iphoneos
       - name: Build device IPA
         run: bash scripts/build-ipa.sh
       - name: Upload device IPA and corresponding source
         uses: actions/upload-artifact@v4
         with:
-          name: NineBotPlay-Pro-0.6.15-ipa
+          name: NineBotPlay-Pro-LyricsNative-ipa
           path: |
             dist/*.ipa
             dist/*.sha256
@@ -47,7 +54,10 @@ jobs:
         timeout-minutes: 20
         env:
           CAPTURE_DOCK_VIDEO: ${{ inputs.capture_dock_video }}
-        run: bash scripts/test-simulator.sh
+        run: |
+          export RUSTUP_TOOLCHAIN=1.100.1
+          bash scripts/build-lyrics-native.sh iphonesimulator
+          bash scripts/test-simulator.sh
       - uses: actions/upload-artifact@v4
         if: ${{ always() && (inputs.run_simulator_tests || inputs.capture_dock_video) }}
         with:
