@@ -18,6 +18,11 @@ final class NetEaseLyricsTests: XCTestCase {
         XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: track).map(\.id), [3])
         let withoutAlbum = NetEaseLyrics.Track(identity: .label("林俊杰/江南"), album: "", duration: 268)
         XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: withoutAlbum).map(\.id), [3, 5])
+        let titleFirst = NetEaseLyrics.Track(identity: .label("江南/林俊杰"), album: "第二天堂", duration: 268)
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: titleFirst).map(\.id), [3])
+        let reversedFields = NetEaseLyrics.Track(identity: .fields(title: "林俊杰", artist: "江南"),
+                                                 album: "第二天堂", duration: 268)
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: reversedFields).map(\.id), [3])
         let withoutArtist = NetEaseLyrics.Track(identity: .fields(title: "江南", artist: ""), album: "未知专辑", duration: 268)
         XCTAssertTrue(NetEaseLyrics.metadataCandidates(songs, track: withoutArtist).isEmpty)
     }

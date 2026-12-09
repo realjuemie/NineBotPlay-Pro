@@ -116,10 +116,18 @@ enum NetEaseLyrics {
             guard let duration = song.duration else { return false }
             return abs(duration / 1_000 - Double(track.duration)) <= 3
         }
-        guard !track.album.isEmpty else { return matching }
-        let sameAlbum = matching.filter { sameText($0.album?.name ?? "", track.album) }
-        if !sameAlbum.isEmpty { return sameAlbum }
-        return track.identity.includesArtist ? matching : []
+        let eligible: [Song]
+        if track.album.isEmpty {
+            eligible = matching
+        } else {
+            let sameAlbum = matching.filter { sameText($0.album?.name ?? "", track.album) }
+            eligible = sameAlbum.isEmpty && track.identity.includesArtist ? matching : sameAlbum
+        }
+        if case .fields(let expectedTitle, _) = track.identity {
+            let correctlyOrdered = eligible.filter { sameText($0.name, expectedTitle) }
+            if !correctlyOrdered.isEmpty { return correctlyOrdered }
+        }
+        return eligible
     }
 
     private static func matchesIdentity(title: String, artists: [Song.Name], identity: Track.Identity) -> Bool {
@@ -127,14 +135,18 @@ enum NetEaseLyrics {
         let credits = ["/", ",", ", ", "、", " & "].map { artists.map(\.name).joined(separator: $0) }
         switch identity {
         case .fields(let expectedTitle, let expectedArtist):
-            return sameText(title, expectedTitle) &&
-                (expectedArtist.isEmpty || credits.contains { sameText($0, expectedArtist) })
+            if sameText(title, expectedTitle) {
+                return expectedArtist.isEmpty || credits.contains { sameText($0, expectedArtist) }
+            }
+            return !expectedArtist.isEmpty && sameText(title, expectedArtist) &&
+                credits.contains { sameText($0, expectedTitle) }
         case .label(let label):
             let compactLabel = label.filter { !$0.isWhitespace }
             return credits.contains { credit in
                 ["/", " - ", " "].contains { delimiter in
-                    let candidate = (credit + delimiter + title).filter { !$0.isWhitespace }
-                    return sameText(candidate, compactLabel)
+                    let artistFirst = (credit + delimiter + title).filter { !$0.isWhitespace }
+                    let titleFirst = (title + delimiter + credit).filter { !$0.isWhitespace }
+                    return sameText(artistFirst, compactLabel) || sameText(titleFirst, compactLabel)
                 }
             }
         }

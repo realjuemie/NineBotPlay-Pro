@@ -139,8 +139,9 @@ struct CarPlayLyricLines: Equatable {
 
     var carPlayCoverTrack: OnlineArtwork.Track? {
         guard source == .carPlay, let info = carPlayTrack else { return nil }
-        let title = carPlayTitleIsLyric ? info.artist : info.title
-        let artist = carPlayTitleIsLyric ? "" : info.artist
+        let label = carPlayTrackLabel(info)
+        let title = label ?? info.title
+        let artist = label == nil ? info.artist : ""
         guard !title.isEmpty else { return nil }
         return .init(title: title, artist: artist, album: info.album, seconds: seconds(info.duration))
     }
@@ -149,6 +150,12 @@ struct CarPlayLyricLines: Equatable {
         guard track == carPlayCoverTrack, let data, let cover = MusicLibrary.thumbnail(data) else { return }
         manualArtwork = (track, cover)
         refresh()
+    }
+
+    private func carPlayTrackLabel(_ info: CarPlayMusicInfo) -> String? {
+        guard carPlayTitleIsLyric,
+              info.artist.contains("/") || info.artist.contains("／") || info.artist.contains(" - ") else { return nil }
+        return info.artist
     }
 
     private func updateAuthorizationIfNeeded() {
@@ -256,10 +263,10 @@ struct CarPlayLyricLines: Equatable {
             if !lyricsStatus.isEmpty { lyricsStatus = "" }
             return
         }
-        let trackTitle = carPlayTitleIsLyric ? info.artist : info.title
-        let artist = carPlayTitleIsLyric ? "" : info.artist
+        let label = carPlayTrackLabel(info)
+        let title = label ?? info.title
+        let artist = label == nil ? info.artist : ""
         let matchedSong = netEaseMatch?.song
-        let title = trackTitle.isEmpty ? info.title : trackTitle
         let displayedTitle = matchedSong?.name ?? (title.isEmpty ? "CarPlay 音乐" : title)
         let line = carPlayTitleIsLyric ? info.rollingLyric ?? "" : ""
         let coverTrack = carPlayCoverTrack
@@ -324,8 +331,8 @@ struct CarPlayLyricLines: Equatable {
         let reportedDuration = seconds(info.duration.rounded())
         let duration = (1...3600).contains(reportedDuration) ? reportedDuration : 0
         let identity: NetEaseLyrics.Track.Identity?
-        if carPlayTitleIsLyric {
-            identity = info.artist.isEmpty ? nil : .label(info.artist)
+        if let label = carPlayTrackLabel(info) {
+            identity = .label(label)
         } else if !info.title.isEmpty && (!info.artist.isEmpty || !info.album.isEmpty || duration > 0) {
             identity = .fields(title: info.title, artist: info.artist)
         } else {
