@@ -312,6 +312,32 @@ fn key(text: &str) -> String {
         .collect()
 }
 
+fn screen_credit(title: &str) -> Option<(String, String)> {
+    let text: String = title.nfkc().collect();
+    let text = to_simplified(text.trim());
+    let (base, credit) = text.strip_suffix(')')?.rsplit_once('(')?;
+    let (before, work_and_role) = credit.split_once('《')?;
+    let (work, role) = work_and_role.split_once('》')?;
+    let media = ["电视剧", "电影", "动画片", "动画", "网络剧", "网剧", "电视动画"];
+    if !before.trim().is_empty() && !media.contains(&before.trim()) { return None; }
+    let role = role.trim();
+    let role = media.iter().find_map(|m| role.strip_prefix(m)).unwrap_or(role).trim();
+    if !["主题曲", "主题歌", "片头曲", "片尾曲", "插曲", "片头主题曲", "片尾主题曲"].contains(&role) {
+        return None;
+    }
+    let (base, work) = (key(base), key(work));
+    (!base.is_empty() && !work.is_empty()).then_some((base, work))
+}
+
+fn same_screen_title(actual: &str, expected: &str) -> bool {
+    match (screen_credit(actual), screen_credit(expected)) {
+        (Some(a), Some(b)) => a == b,
+        (Some((base, _)), None) => base == key(expected),
+        (None, Some((base, _))) => key(actual) == base,
+        _ => false,
+    }
+}
+
 fn rank(candidate: &SearchResult, query: &Query) -> Option<(u8, i32)> {
     if candidate
         .duration_ms
@@ -351,7 +377,7 @@ fn rank(candidate: &SearchResult, query: &Query) -> Option<(u8, i32)> {
                 || i.normalized_title.as_deref().is_some_and(|normalized| title == key(normalized))
             {
                 Some((0, delta))
-            } else if i
+            } else if same_screen_title(&candidate.title, &i.title) || i
                 .translated_base
                 .as_deref()
                 .is_some_and(|base| title == key(base))
@@ -572,5 +598,19 @@ mod fuzzy_tests {
         assert!(rank(&make("光年之外", &["邓紫棋", "翻唱歌手"], 234_000), &query).is_none());
         assert!(rank(&make("光年之外 (Live)", &["G.E.M."], 234_000), &query).is_none());
         assert!(rank(&make("光年之外", &["G.E.M."], 32_000), &query).is_none());
+    }
+}
+
+#[cfg(test)]
+mod screen_credit_tests {
+    use super::*;
+    #[test]
+    fn accepts_display_credits_but_not_other_works_or_live_versions() {
+        let long = "人世间 (电视剧《人世间》主题曲)";
+        assert!(same_screen_title("人世间", long));
+        assert!(same_screen_title("人世間（《人世間》電視劇主題曲）", long));
+        assert!(!same_screen_title("人世间 (电视剧《吉鸿昌》主题曲)", long));
+        assert!(!same_screen_title("人世间 (Live)", long));
+        assert!(!same_screen_title("人世间", "人世间 (电视剧《人世间》主题曲 Live)"));
     }
 }

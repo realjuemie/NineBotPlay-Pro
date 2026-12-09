@@ -151,11 +151,11 @@ enum NetEaseLyrics {
         let shortened: String?
         switch track.identity {
         case .fields(let title, let artist):
-            shortened = translatedSubtitleBase(title).map { $0 + " " + artist }
+            shortened = annotatedTitleBase(title).map { $0 + " " + artist }
         case .label(let label):
             if let (first, second) = labelParts(label) {
-                if let title = translatedSubtitleBase(second) { shortened = title + " " + first }
-                else if let title = translatedSubtitleBase(first) { shortened = title + " " + second }
+                if let title = annotatedTitleBase(second) { shortened = title + " " + first }
+                else if let title = annotatedTitleBase(first) { shortened = title + " " + second }
                 else { shortened = nil }
             } else {
                 shortened = nil
@@ -195,12 +195,33 @@ enum NetEaseLyrics {
         return base
     }
 
+    // A screen credit describes where a recording was used, not a Live/remix label.
+    // Recognize only a final, complete credit with an explicit named work and role.
+    private static let screenCreditPattern = try! NSRegularExpression(
+        pattern: #"^(.*?)\s*[（(]\s*(电视剧|电影|动画|动画片|网络剧|网剧|电视动画)?\s*《([^《》]{1,60})》\s*(电视剧|电影|动画|动画片|网络剧|网剧|电视动画)?\s*(主题曲|主题歌|片头曲|片尾曲|插曲|片头主题曲|片尾主题曲)\s*[）)]\s*$"#
+    )
+
+    private static func screenCredit(_ title: String) -> (base: String, work: String)? {
+        let normalized = simplified(title)
+        guard let match = screenCreditPattern.firstMatch(in: normalized, range: NSRange(normalized.startIndex..., in: normalized)),
+              let baseRange = Range(match.range(at: 1), in: normalized),
+              let workRange = Range(match.range(at: 3), in: normalized) else { return nil }
+        let base = normalized[baseRange].trimmingCharacters(in: .whitespacesAndNewlines)
+        let work = normalized[workRange].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty, !work.isEmpty else { return nil }
+        return (base, work)
+    }
+
+    private static func annotatedTitleBase(_ title: String) -> String? {
+        screenCredit(title)?.base ?? translatedSubtitleBase(title)
+    }
+
     /// A recognizable translated song title can disambiguate the label for
     /// display even when the network or lyric matching is unavailable.
     static func displayFields(for label: String) -> (title: String, artist: String)? {
         guard let (first, second) = labelParts(label) else { return nil }
-        let firstIsTitle = translatedSubtitleBase(first) != nil
-        let secondIsTitle = translatedSubtitleBase(second) != nil
+        let firstIsTitle = annotatedTitleBase(first) != nil
+        let secondIsTitle = annotatedTitleBase(second) != nil
         guard firstIsTitle != secondIsTitle else { return nil }
         return firstIsTitle ? (first, second) : (second, first)
     }
@@ -239,6 +260,14 @@ enum NetEaseLyrics {
     }
 
     private static func matchesTranslatedTitle(_ actual: String, _ expected: String, album: String) -> Bool {
+        let left = screenCredit(actual)
+        let right = screenCredit(expected)
+        if let left, let right {
+            return sameMetadata(left.base, right.base, album: album, ignoreFormatting: true)
+                && sameMetadata(left.work, right.work, album: "", ignoreFormatting: true)
+        }
+        if let left, sameMetadata(left.base, expected, album: album, ignoreFormatting: true) { return true }
+        if let right, sameMetadata(actual, right.base, album: album, ignoreFormatting: true) { return true }
         // One side must be the unannotated title. Never equate two distinct subtitles.
         if let base = translatedSubtitleBase(actual),
            sameMetadata(base, expected, album: album, ignoreFormatting: true) { return true }
@@ -345,7 +374,7 @@ enum NetEaseLyrics {
                   title.rangeOfCharacter(from: .controlCharacters) == nil,
                   artist.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
             guard !looksLikeLyricCredit(title), !looksLikeLyricCredit(artist) else { return nil }
-            return FallbackIdentity(title: title, artist: artist, translatedBase: translatedSubtitleBase(title),
+            return FallbackIdentity(title: title, artist: artist, translatedBase: annotatedTitleBase(title),
                                     normalizedTitle: textForSearch(title, album: track.album),
                                     normalizedArtist: textForSearch(artist, album: ""))
         }
