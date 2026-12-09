@@ -65,4 +65,39 @@ final class NetEaseLyricsTests: XCTestCase {
         let cantonese = NetEaseLyrics.Track(identity: .fields(title: "【江南】 (粤语版)", artist: "林俊杰"), album: "", duration: 0)
         XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: cantonese).map(\.id), [3])
     }
+
+    func testTraditionalChineseMatchesSimplifiedMetadataAndSearch() throws {
+        let data = Data("""
+        [
+          {"id":1,"name":"爱情转移","ar":[{"name":"陈奕迅"}],"al":{"name":"认了吧"},"dt":259986},
+          {"id":2,"name":"爱情转移","ar":[{"name":"陈奕迅"}],"al":{"name":"精选集"},"dt":259986},
+          {"id":3,"name":"爱情转移","ar":[{"name":"翻唱歌手"}],"al":{"name":"认了吧"},"dt":259986}
+        ]
+        """.utf8)
+        let songs = try JSONDecoder().decode([NetEaseLyrics.Song].self, from: data)
+        let track = NetEaseLyrics.Track(identity: .label("陳奕迅／愛情轉移"), album: "認了吧", duration: 260)
+        XCTAssertEqual(track.identity.keywords, "陳奕迅／愛情轉移")
+        XCTAssertEqual(NetEaseLyrics.searchKeywords(track), "陈奕迅 爱情转移")
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: track).map(\.id), [1])
+    }
+
+    func testSpotifyDashMatchesLiveAnnotationsWithoutDroppingConcertDetails() throws {
+        let data = Data("""
+        [
+          {"id":1,"name":"江南","ar":[{"name":"林俊杰"}]},
+          {"id":2,"name":"江南 (Live)","ar":[{"name":"林俊杰"}]},
+          {"id":3,"name":"江南（现场版 2006）","ar":[{"name":"林俊杰"}]},
+          {"id":4,"name":"江南 (Live 2010)","ar":[{"name":"林俊杰"}]},
+          {"id":5,"name":"江南 (Remastered 2011)","ar":[{"name":"林俊杰"}]}
+        ]
+        """.utf8)
+        let songs = try JSONDecoder().decode([NetEaseLyrics.Song].self, from: data)
+        let spotify = NetEaseLyrics.Track(identity: .fields(title: "江南 - Live", artist: "林俊傑"), album: "", duration: 0)
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: spotify).map(\.id), [2])
+        let rolling = NetEaseLyrics.Track(identity: .label("林俊傑／江南 - 現場版 2006"), album: "", duration: 0)
+        XCTAssertEqual(NetEaseLyrics.searchKeywords(rolling), "林俊杰 江南 Live 2006")
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: rolling).map(\.id), [3])
+        let remaster = NetEaseLyrics.Track(identity: .label("江南 - Remastered 2011／林俊傑"), album: "", duration: 0)
+        XCTAssertEqual(NetEaseLyrics.metadataCandidates(songs, track: remaster).map(\.id), [5])
+    }
 }

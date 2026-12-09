@@ -44,7 +44,7 @@
 - **切换应用** · 系统允许时，本机 CarPlay 在短暂切后台期间继续接收。若会话中断，回到 App 后会在同一个 Wi-Fi 地址上尝试恢复，并恢复之前的投屏内容。持续在后台运行依赖 iOS 的调度。
 
 - **CarPlay 歌词（实验）** · 「歌名栏显示滚动歌词」打开时，将播放器提供的完整曲目名称交给网易云搜索，支持「歌手/歌名」和「歌名/歌手」两种顺序。匹配后用同一条记录的歌名、歌手、歌词和封面。普通曲目信息按歌名和歌手字段读取，滚动歌词从动态变化的歌名字段读取。封面和各播放器的字段更新需真机验证。
-- **自动匹配同步歌词** · 在 CarPlay 页「音乐歌词」中开启「自动匹配同步歌词」，App 会按曲目信息向网易云请求整首带时间戳的 LRC，并按本机 CarPlay 播放进度显示当前句和下一句。开启滚动歌词模式时，匹配不到或还没收到播放进度，就显示 CarPlay 发来的单行歌词。[网易云 API](https://ncmapi.bixygames.com/)
+- **自动匹配同步歌词** · 在 CarPlay 页「音乐歌词」中开启「自动匹配同步歌词」，App 会向网易云请求整首带时间戳的 LRC，并按本机 CarPlay 播放进度显示当前句和下一句。搜索兼容繁简字形、括号及 Spotify 的横线版本标注。开启滚动歌词模式时，匹配不到或还没收到播放进度，就显示 CarPlay 发来的单行歌词。[网易云 API](https://ncmapi.bixygames.com/)
 - **系统音频听写（iOS 27，实验）** · 选择「系统音频听写」并启动，在系统弹窗允许全屏共享后，在播放器播放并返回本 App 查看听写预览。音频仅在本机处理，不保存屏幕或音频。受保护的音频可能无法获取，结果是语音模型对演唱内容的估计，可能和原歌词不同。在模拟器和 LiveContainer 中的系统共享能力仍受环境限制。[Apple ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-on-ios) · [Apple 本机听写](https://developer.apple.com/documentation/speech/dictationtranscriber)
 - **Apple Music** · 选择此来源并完成一次媒体资料授权，随后直接在音乐 App 播放。仪表跟随曲名、歌手、可用的封面和进度。歌曲资料提供的歌词可以显示；只有带时间戳的 LRC 才随进度滚动。参考 [Apple 的系统音乐播放器文档](https://developer.apple.com/documentation/mediaplayer/mpmusicplayercontroller/systemmusicplayer)。
 - **本地音频** · 可选本地音频和封面，也可为歌曲导入 LRC。

@@ -86,6 +86,10 @@ enum NetEaseLyrics {
     private static let bracketedAnnotations = try! NSRegularExpression(
         pattern: #"\([^()\[\]【】]*\)|\[[^()\[\]【】]*\]|【[^()\[\]【】]*】"#
     )
+    private static let liveVersionAnnotation = try! NSRegularExpression(
+        pattern: #"([\(\[【]\s*|\s+[-–—−]\s*)(?:live\s+(?:version|recording)|现场(?:录音|版本?)?|演唱会版本?)(?=$|[\s)\]】/|,，、:：–—−-])"#,
+        options: .caseInsensitive
+    )
     private static let searchSeparators = CharacterSet.punctuationCharacters.union(CharacterSet(charactersIn: "|~−"))
     private static let displayAnnotations: Set<String> = [
         "正式版", "原版", "歌词版", "官方音频", "officialaudio", "officialvideo", "lyrics"
@@ -93,6 +97,7 @@ enum NetEaseLyrics {
     private static let versionMarkers = [
         "live", "现场", "演唱会", "伴奏", "翻唱", "remix", "混音", "demo", "karaoke", "instrumental", "cover", "acoustic", "dj"
     ]
+    private static let traditionalToSimplified = StringTransform(rawValue: "Traditional-Simplified")
 
     static func fetch(_ track: Track) async -> Recording? {
         let keywords = track.identity.keywords
@@ -135,10 +140,10 @@ enum NetEaseLyrics {
     }
 
     private static func textForSearch(_ text: String, album: String) -> String {
-        let folded = text.folding(options: [.widthInsensitive], locale: nil)
+        let folded = simplified(text).folding(options: [.widthInsensitive], locale: nil)
         let source = folded as NSString
         let cleaned = NSMutableString(string: folded)
-        let albumKey = punctuationSeparated(album.folding(options: [.widthInsensitive], locale: nil))
+        let albumKey = punctuationSeparated(simplified(album).folding(options: [.widthInsensitive], locale: nil))
             .filter { !$0.isWhitespace }.lowercased()
         for match in bracketedAnnotations.matches(in: folded, range: NSRange(location: 0, length: source.length)).reversed() {
             let annotation = String(source.substring(with: match.range).dropFirst().dropLast())
@@ -149,7 +154,15 @@ enum NetEaseLyrics {
                 cleaned.replaceCharacters(in: match.range, with: " ")
             }
         }
-        return punctuationSeparated(cleaned as String)
+        let annotated = cleaned as String
+        let versions = liveVersionAnnotation.stringByReplacingMatches(
+            in: annotated, range: NSRange(annotated.startIndex..., in: annotated), withTemplate: "$1Live"
+        )
+        return punctuationSeparated(versions)
+    }
+
+    private static func simplified(_ text: String) -> String {
+        text.applyingTransform(traditionalToSimplified, reverse: false) ?? text
     }
 
     private static func punctuationSeparated(_ text: String) -> String {
@@ -186,7 +199,7 @@ enum NetEaseLyrics {
     private static func matchesIdentity(title: String, artists: [Song.Name], track: Track, ignoreFormatting: Bool) -> Bool {
         guard !artists.isEmpty else { return false }
         let names = artists.map(\.name)
-        let credits = ["/", ",", ", ", "、", " & "].map { names.joined(separator: $0) }
+        let credits = names.count == 1 ? names : ["/", ",", ", ", "、", " & "].map { names.joined(separator: $0) }
         func matches(_ actual: String, _ expected: String) -> Bool {
             sameMetadata(actual, expected, album: track.album, ignoreFormatting: ignoreFormatting)
         }
@@ -198,6 +211,15 @@ enum NetEaseLyrics {
             return !expectedArtist.isEmpty && matches(title, expectedArtist) &&
                 credits.contains { matches($0, expectedTitle) }
         case .label(let label):
+            if ignoreFormatting {
+                let expected = metadataKey(label, album: track.album)
+                let song = metadataKey(title, album: track.album)
+                guard !expected.isEmpty, !song.isEmpty else { return false }
+                return credits.contains { credit in
+                    let singer = metadataKey(credit, album: track.album)
+                    return !singer.isEmpty && (sameText(singer + song, expected) || sameText(song + singer, expected))
+                }
+            }
             let compactLabel = label.filter { !$0.isWhitespace }
             return credits.contains { credit in
                 ["/", " - ", " "].contains { delimiter in
@@ -211,9 +233,13 @@ enum NetEaseLyrics {
 
     private static func sameMetadata(_ lhs: String, _ rhs: String, album: String, ignoreFormatting: Bool) -> Bool {
         if !ignoreFormatting { return sameText(lhs, rhs) }
-        let left = textForSearch(lhs, album: album).filter { !$0.isWhitespace }
-        let right = textForSearch(rhs, album: album).filter { !$0.isWhitespace }
+        let left = metadataKey(lhs, album: album)
+        let right = metadataKey(rhs, album: album)
         return !left.isEmpty && sameText(left, right)
+    }
+
+    private static func metadataKey(_ text: String, album: String) -> String {
+        textForSearch(text, album: album).filter { !$0.isWhitespace }
     }
 
     private static func sameText(_ lhs: String, _ rhs: String) -> Bool {
