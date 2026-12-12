@@ -1,0 +1,105 @@
+name: Build private TRK 552X IPA
+on:
+  push:
+    branches: [ci/trk552x-free-20261212]
+    paths: ['.github/workflows/trk552x-private.yml']
+permissions:
+  contents: read
+concurrency:
+  group: private-trk552x
+  cancel-in-progress: false
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: xmz28/CarWithin
+          ref: 27728c2957d64b1d3cc406ac2ee74b96dc0e9730
+          path: upstream
+          persist-credentials: false
+      - name: Create a one-time inbound encryption certificate
+        run: |
+          set -euo pipefail
+          ssl="$(brew --prefix openssl@3)/bin/openssl"
+          echo "CI_SSL=$ssl" >> "$GITHUB_ENV"
+          umask 077
+          "$ssl" req -x509 -newkey rsa:3072 -nodes -sha256 -days 1 -subj /CN=Ephemeral-CI-Input -keyout "$RUNNER_TEMP/input.key" -out "$RUNNER_TEMP/input.crt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inbound-certificate
+          path: ${{ runner.temp }}/input.crt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Receive and verify the encrypted source patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PATCH_SHA256: e25f21bf51bd344c901e4e954ac2e59c4e0824234e764e8f8d06a354c0959f6e
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/input.key" "$RUNNER_TEMP/inbound.cms"' EXIT
+          path="repos/$GITHUB_REPOSITORY/contents/ci-inbox/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.cms.b64"
+          for ((retry=0; retry<90; retry++)); do
+            if gh api "$path" -f "ref=$GITHUB_REF_NAME" -X GET --jq .content 2>/dev/null | base64 -D > "$RUNNER_TEMP/inbound.transport" && test -s "$RUNNER_TEMP/inbound.transport"; then
+              base64 -D -i "$RUNNER_TEMP/inbound.transport" -o "$RUNNER_TEMP/inbound.cms"
+              "$CI_SSL" cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/inbound.cms" -recip "$RUNNER_TEMP/input.crt" -inkey "$RUNNER_TEMP/input.key" -out TRK552x-Display.patch
+              printf '%s  %s\n' "$PATCH_SHA256" TRK552x-Display.patch | shasum -a 256 -c
+              exit 0
+            fi
+            sleep 8
+          done
+          echo "Encrypted input was not received before timeout."
+          exit 1
+      - name: Apply only the display patch and run regression tests
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          git apply --check ../TRK552x-Display.patch
+          git apply ../TRK552x-Display.patch
+          git diff --check
+          git diff --exit-code -- Vendor App/EasyConnLegacyBridge.swift App/CfmotoConnection.swift App/PxcConnection.swift App/TailingConnection.swift
+          bash Tools/test_motorcycle.sh
+          swift test --package-path Vendor/OpenCfMotoKit --filter ClockTimeSyncTests
+      - name: Build app for iPhone
+        working-directory: upstream
+        env:
+          TDS_BUNDLE_IDENTIFIER: com.hanlinzhou.SameDeviceCarPlayPoC
+        run: |
+          set -euo pipefail
+          # Build the same optional iPhone CarLink component documented for the official binary.
+          rustup target add aarch64-apple-ios
+          bash Tools/build_carlink_direct.sh
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 27' App/Info.plist
+          python3 Tools/generate_project.py
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Package and verify unsigned IPA
+        run: |
+          set -euo pipefail
+          mkdir -p staging/Payload
+          cp -R upstream/build/Build/Products/Release-iphoneos/TDSCarKit.app staging/Payload/
+          app=staging/Payload/TDSCarKit.app
+          test -x "$app/TDSCarKit"
+          lipo "$app/TDSCarKit" -verify_arch arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 27
+          test -z "$(find "$app" -type f \( -name private.x963 -o -name leaf.cer -o -name certificate.p7b -o -name '*.mobileprovision' -o -name '*.p12' \) -print)"
+          cd staging
+          name=CarWithin-1.1.2-TRK552X-b27-unsigned.ipa
+          ditto -c -k --keepParent Payload "$name"
+          unzip -tq "$name"
+          shasum -a 256 "$name" > "$name.sha256"
+      - name: Encrypt the private build before uploading
+        run: |
+          set -euo pipefail
+          tar -C staging -cf "$RUNNER_TEMP/private-build.tar" CarWithin-1.1.2-TRK552X-b27-unsigned.ipa CarWithin-1.1.2-TRK552X-b27-unsigned.ipa.sha256
+          "$CI_SSL" cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/private-build.tar" -outform DER -out "$RUNNER_TEMP/private-build.cms" ci-delivery-public.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-private-build
+          path: ${{ runner.temp }}/private-build.cms
+          if-no-files-found: error
+          retention-days: 1
