@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: xmz28/CarWithin
-          ref: 27728c2957d64b1d3cc406ac2ee74b96dc0e9730
+          ref: 2a8bd7054f18727d321a1e1a1fbb9ad9b3ab3814
           path: upstream
           persist-credentials: false
       - name: Create a one-time inbound encryption certificate
@@ -38,7 +38,7 @@ jobs:
       - name: Receive and verify the encrypted source patch
         env:
           GH_TOKEN: ${{ github.token }}
-          PATCH_SHA256: c53791574d4eef87b6f2cc1d1808836b4fd4286e9cd533f138d4686468985809
+          PATCH_SHA256: 2cb5a2ba0cb3c2d44244d81540afb3e2a9c23b1b6bd6abfac10b110024caa092
         run: |
           set -euo pipefail
           trap 'rm -f "$RUNNER_TEMP/input.key" "$RUNNER_TEMP/inbound.cms"' EXIT
@@ -61,9 +61,16 @@ jobs:
           git apply --check ../TRK552x-Display.patch
           git apply ../TRK552x-Display.patch
           git diff --check
-          git diff --exit-code -- Vendor App/CfmotoConnection.swift App/TailingConnection.swift App/CarPlayInfo.swift
+          git diff --exit-code -- Vendor/OpenCfMotoKit/Sources/OpenCfMotoCore/Time Vendor/OpenCfMotoKit/Sources/OpenCfMotoCore/Link/ControlChannelHandler.swift App/CfmotoConnection.swift App/TailingConnection.swift App/CarPlayInfo.swift
           bash Tools/test_motorcycle.sh
-          swift test --package-path Vendor/OpenCfMotoKit --filter ClockTimeSyncTests
+          bash Tools/test_tailing.sh
+          swift test --package-path Vendor/OpenCfMotoKit --filter 'ClockTimeSyncTests|LinkMediaHandlerTests'
+          smoke="$(mktemp -d)"
+          swiftc -swift-version 5 Sources/TDSCarKitCore/Localization.swift App/DisplayViewArea.swift \
+            App/NinebotProtocol.swift App/NinebotH264Encoder.swift \
+            Vendor/OpenCfMotoKit/Sources/OpenCfMotoCore/Video/{AnnexB,H264SPS}.swift \
+            Tools/TRKVideoDimensionsSmoke.swift -o "$smoke/trk-sps"
+          "$smoke/trk-sps"
       - name: Build app for iPhone
         working-directory: upstream
         env:
@@ -73,7 +80,7 @@ jobs:
           # Build the same optional iPhone CarLink component documented for the official binary.
           rustup target add aarch64-apple-ios
           bash Tools/build_carlink_direct.sh
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 28' App/Info.plist
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 29' App/Info.plist
           python3 Tools/generate_project.py
           xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
@@ -85,17 +92,17 @@ jobs:
           app=staging/Payload/TDSCarKit.app
           test -x "$app/TDSCarKit"
           lipo "$app/TDSCarKit" -verify_arch arm64
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 28
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 29
           test -z "$(find "$app" -type f \( -name private.x963 -o -name leaf.cer -o -name certificate.p7b -o -name '*.mobileprovision' -o -name '*.p12' \) -print)"
           cd staging
-          name=CarWithin-1.1.2-TRK552X-b28-unsigned.ipa
+          name=CarWithin-1.1.2-TRK552X-b29-unsigned.ipa
           ditto -c -k --keepParent Payload "$name"
           unzip -tq "$name"
           shasum -a 256 "$name" > "$name.sha256"
       - name: Encrypt the private build before uploading
         run: |
           set -euo pipefail
-          tar -C staging -cf "$RUNNER_TEMP/private-build.tar" CarWithin-1.1.2-TRK552X-b28-unsigned.ipa CarWithin-1.1.2-TRK552X-b28-unsigned.ipa.sha256
+          tar -C staging -cf "$RUNNER_TEMP/private-build.tar" CarWithin-1.1.2-TRK552X-b29-unsigned.ipa CarWithin-1.1.2-TRK552X-b29-unsigned.ipa.sha256
           "$CI_SSL" cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/private-build.tar" -outform DER -out "$RUNNER_TEMP/private-build.cms" ci-delivery-public.pem
       - uses: actions/upload-artifact@v4
         with:
