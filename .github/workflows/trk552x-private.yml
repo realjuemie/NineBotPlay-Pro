@@ -38,7 +38,7 @@ jobs:
       - name: Receive and verify the encrypted source patch
         env:
           GH_TOKEN: ${{ github.token }}
-          PATCH_SHA256: e25f21bf51bd344c901e4e954ac2e59c4e0824234e764e8f8d06a354c0959f6e
+          PATCH_SHA256: 1df8e3e9ed22662dae958607b4a80f3168c241563f21b80bb36d61f9cdd9e0ba
         run: |
           set -euo pipefail
           trap 'rm -f "$RUNNER_TEMP/input.key" "$RUNNER_TEMP/inbound.cms"' EXIT
