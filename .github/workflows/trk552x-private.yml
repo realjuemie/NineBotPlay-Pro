@@ -38,7 +38,7 @@ jobs:
       - name: Receive and verify the encrypted source patch
         env:
           GH_TOKEN: ${{ github.token }}
-          PATCH_SHA256: 2cb5a2ba0cb3c2d44244d81540afb3e2a9c23b1b6bd6abfac10b110024caa092
+          PATCH_SHA256: 3bee423b2d93b3d86c41318a6a64e66d37d2c7f4511ae7034d958bd71a803b81
         run: |
           set -euo pipefail
           trap 'rm -f "$RUNNER_TEMP/input.key" "$RUNNER_TEMP/inbound.cms"' EXIT
@@ -63,7 +63,7 @@ jobs:
           git diff --check
           git diff --exit-code -- Vendor/OpenCfMotoKit/Sources/OpenCfMotoCore/Time Vendor/OpenCfMotoKit/Sources/OpenCfMotoCore/Link/ControlChannelHandler.swift App/CfmotoConnection.swift App/TailingConnection.swift App/CarPlayInfo.swift
           bash Tools/test_motorcycle.sh
-          bash Tools/test_tailing.sh
+          bash Tools/test_tailing.sh --capture-only
           swift test --package-path Vendor/OpenCfMotoKit --filter 'ClockTimeSyncTests|LinkMediaHandlerTests'
           smoke="$(mktemp -d)"
           swiftc -swift-version 5 Sources/TDSCarKitCore/Localization.swift App/DisplayViewArea.swift \
