@@ -38,7 +38,7 @@ jobs:
       - name: Receive and verify the encrypted source patch
         env:
           GH_TOKEN: ${{ github.token }}
-          PATCH_SHA256: 1df8e3e9ed22662dae958607b4a80f3168c241563f21b80bb36d61f9cdd9e0ba
+          PATCH_SHA256: c53791574d4eef87b6f2cc1d1808836b4fd4286e9cd533f138d4686468985809
         run: |
           set -euo pipefail
           trap 'rm -f "$RUNNER_TEMP/input.key" "$RUNNER_TEMP/inbound.cms"' EXIT
@@ -61,7 +61,7 @@ jobs:
           git apply --check ../TRK552x-Display.patch
           git apply ../TRK552x-Display.patch
           git diff --check
-          git diff --exit-code -- Vendor App/EasyConnLegacyBridge.swift App/CfmotoConnection.swift App/PxcConnection.swift App/TailingConnection.swift
+          git diff --exit-code -- Vendor App/CfmotoConnection.swift App/TailingConnection.swift App/CarPlayInfo.swift
           bash Tools/test_motorcycle.sh
           swift test --package-path Vendor/OpenCfMotoKit --filter ClockTimeSyncTests
       - name: Build app for iPhone
@@ -73,7 +73,7 @@ jobs:
           # Build the same optional iPhone CarLink component documented for the official binary.
           rustup target add aarch64-apple-ios
           bash Tools/build_carlink_direct.sh
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 27' App/Info.plist
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 28' App/Info.plist
           python3 Tools/generate_project.py
           xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
@@ -85,17 +85,17 @@ jobs:
           app=staging/Payload/TDSCarKit.app
           test -x "$app/TDSCarKit"
           lipo "$app/TDSCarKit" -verify_arch arm64
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 27
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 28
           test -z "$(find "$app" -type f \( -name private.x963 -o -name leaf.cer -o -name certificate.p7b -o -name '*.mobileprovision' -o -name '*.p12' \) -print)"
           cd staging
-          name=CarWithin-1.1.2-TRK552X-b27-unsigned.ipa
+          name=CarWithin-1.1.2-TRK552X-b28-unsigned.ipa
           ditto -c -k --keepParent Payload "$name"
           unzip -tq "$name"
           shasum -a 256 "$name" > "$name.sha256"
       - name: Encrypt the private build before uploading
         run: |
           set -euo pipefail
-          tar -C staging -cf "$RUNNER_TEMP/private-build.tar" CarWithin-1.1.2-TRK552X-b27-unsigned.ipa CarWithin-1.1.2-TRK552X-b27-unsigned.ipa.sha256
+          tar -C staging -cf "$RUNNER_TEMP/private-build.tar" CarWithin-1.1.2-TRK552X-b28-unsigned.ipa CarWithin-1.1.2-TRK552X-b28-unsigned.ipa.sha256
           "$CI_SSL" cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/private-build.tar" -outform DER -out "$RUNNER_TEMP/private-build.cms" ci-delivery-public.pem
       - uses: actions/upload-artifact@v4
         with:
